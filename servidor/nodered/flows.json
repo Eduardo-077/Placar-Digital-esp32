@@ -84,7 +84,7 @@
     "type": "function",
     "z": "aba_placar",
     "name": "converte eventos",
-    "func": "// Cada linha da tabela eventos vira um ponto do InfluxDB (measurement \"evento\").\n// tags   = o que se usa para filtrar/agrupar (texto curto, poucos valores)\n// fields = os números do jogo e os nomes dos times\n// Obs.: \"time\" é palavra reservada no InfluxDB, por isso a tag se chama \"equipe\".\nif (msg.statusCode !== 200 || !Array.isArray(msg.payload)) {\n    node.status({ fill: 'red', shape: 'ring', text: 'erro ' + msg.statusCode });\n    node.warn(msg.payload);\n    return null;\n}\nif (msg.payload.length === 0) return null;\nflow.set('ultimoEvento', msg.payload[msg.payload.length - 1].id);\n\nmsg.payload = msg.payload.map(e => ({\n    measurement: 'evento',\n    tags: {\n        placar_id: e.placar_id,\n        partida_id: String(e.partida_id ?? 0),\n        modo: e.modo,\n        tipo: e.tipo,\n        equipe: e.time ?? '-'\n    },\n    fields: {\n        placar_a: e.placar_a,\n        placar_b: e.placar_b,\n        sets_a: e.sets_a,\n        sets_b: e.sets_b,\n        periodo: e.periodo,\n        tempo_jogo_s: e.tempo_jogo_s,\n        time_a: e.partidas?.time_a ?? 'A',\n        time_b: e.partidas?.time_b ?? 'B'\n    },\n    timestamp: new Date(e.created_at)\n}));\n\nnode.status({ fill: 'green', shape: 'dot', text: 'último id ' + flow.get('ultimoEvento') });\nreturn msg;\n",
+    "func": "// Cada linha da tabela eventos vira um ponto do InfluxDB (measurement \"evento\").\n// tags   = o que se usa para filtrar/agrupar (texto curto, poucos valores)\n// fields = os números do jogo e os nomes dos times\n// Obs.: \"time\" é palavra reservada no InfluxDB, por isso a tag se chama \"equipe\".\nif (msg.statusCode !== 200 || !Array.isArray(msg.payload)) {\n    node.status({ fill: 'red', shape: 'ring', text: 'erro ' + msg.statusCode });\n    node.warn(msg.payload);\n    return null;\n}\nif (msg.payload.length === 0) return null;\nmsg.idAnterior = flow.get('ultimoEvento') || 0;   // o \"catch\" volta para ele se o InfluxDB falhar\nflow.set('ultimoEvento', msg.payload[msg.payload.length - 1].id);\n\nmsg.payload = msg.payload.map(e => ({\n    measurement: 'evento',\n    tags: {\n        placar_id: e.placar_id,\n        partida_id: String(e.partida_id ?? 0),\n        modo: e.modo,\n        tipo: e.tipo,\n        equipe: e.time ?? '-'\n    },\n    fields: {\n        placar_a: e.placar_a,\n        placar_b: e.placar_b,\n        sets_a: e.sets_a,\n        sets_b: e.sets_b,\n        periodo: e.periodo,\n        tempo_jogo_s: e.tempo_jogo_s,\n        time_a: e.partidas?.time_a ?? 'A',\n        time_b: e.partidas?.time_b ?? 'B'\n    },\n    timestamp: new Date(e.created_at)\n}));\n\nnode.status({ fill: 'green', shape: 'dot', text: 'último id ' + flow.get('ultimoEvento') });\nreturn msg;\n",
     "outputs": 1,
     "timeout": 0,
     "noerr": 0,
@@ -212,7 +212,7 @@
     "type": "function",
     "z": "aba_placar",
     "name": "converte telemetria",
-    "func": "if (msg.statusCode !== 200 || !Array.isArray(msg.payload)) {\n    node.status({ fill: 'red', shape: 'ring', text: 'erro ' + msg.statusCode });\n    node.warn(msg.payload);\n    return null;\n}\nif (msg.payload.length === 0) return null;\n\nconst t = msg.payload[0];\nif (t.id === flow.get('ultimaTelemetria')) return null;   // nada novo\nflow.set('ultimaTelemetria', t.id);\n\nmsg.payload = [{\n    measurement: 'telemetria',\n    tags: { placar_id: t.placar_id },\n    fields: { rssi: t.rssi, heap_livre: t.heap_livre, uptime_s: t.uptime_s },\n    timestamp: new Date(t.created_at)\n}];\nnode.status({ fill: 'green', shape: 'dot', text: 'recebida ' + new Date(t.created_at).toLocaleTimeString('pt-BR') });\nreturn msg;\n",
+    "func": "if (msg.statusCode !== 200 || !Array.isArray(msg.payload)) {\n    node.status({ fill: 'red', shape: 'ring', text: 'erro ' + msg.statusCode });\n    node.warn(msg.payload);\n    return null;\n}\nif (msg.payload.length === 0) return null;\n\nconst t = msg.payload[0];\nif (t.id === flow.get('ultimaTelemetria')) return null;   // nada novo\nmsg.idAnterior = flow.get('ultimaTelemetria');\nflow.set('ultimaTelemetria', t.id);\n\nmsg.payload = [{\n    measurement: 'telemetria',\n    tags: { placar_id: t.placar_id },\n    fields: { rssi: t.rssi, heap_livre: t.heap_livre, uptime_s: t.uptime_s },\n    timestamp: new Date(t.created_at)\n}];\nnode.status({ fill: 'green', shape: 'dot', text: 'recebida ' + new Date(t.created_at).toLocaleTimeString('pt-BR') });\nreturn msg;\n",
     "outputs": 1,
     "timeout": 0,
     "noerr": 0,
@@ -245,6 +245,16 @@
     "wires": []
   },
   {
+    "id": "c3",
+    "type": "comment",
+    "z": "aba_placar",
+    "name": "Se o InfluxDB falhar, os dados não se perdem",
+    "info": "",
+    "x": 240,
+    "y": 340,
+    "wires": []
+  },
+  {
     "id": "cfg_influx",
     "type": "influxdb",
     "hostname": "influxdb",
@@ -258,5 +268,41 @@
     "url": "http://influxdb:8086",
     "timeout": "10",
     "rejectUnauthorized": true
+  },
+  {
+    "id": "k1",
+    "type": "catch",
+    "z": "aba_placar",
+    "name": "erro no InfluxDB",
+    "scope": [
+      "b1",
+      "b2"
+    ],
+    "uncaught": false,
+    "x": 150,
+    "y": 380,
+    "wires": [
+      [
+        "f5"
+      ]
+    ]
+  },
+  {
+    "id": "f5",
+    "type": "function",
+    "z": "aba_placar",
+    "name": "volta o contador",
+    "func": "// O InfluxDB recusou a gravação (token errado, servidor fora...).\n// Volta o contador para o id de antes: na próxima volta o Node-RED busca\n// os mesmos dados de novo, em vez de pular eles.\nconst chave = msg.error.source.id === 'b1' ? 'ultimoEvento' : 'ultimaTelemetria';\nflow.set(chave, msg.idAnterior);\nnode.status({ fill: 'red', shape: 'ring', text: 'InfluxDB recusou, tentando de novo' });\nreturn null;\n",
+    "outputs": 1,
+    "timeout": 0,
+    "noerr": 0,
+    "initialize": "",
+    "finalize": "",
+    "libs": [],
+    "x": 360,
+    "y": 380,
+    "wires": [
+      []
+    ]
   }
 ]
