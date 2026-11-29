@@ -7,3 +7,6 @@ servidor/.env
 # Binários gerados pelo "Export Compiled Binary" (usados na OTA)
 build/
 *.bin
+
+
+etapas_desenvolvimento_final.txt

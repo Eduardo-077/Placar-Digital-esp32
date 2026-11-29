@@ -14,6 +14,7 @@
 #include <HTTPClient.h>
 #include <WiFiClientSecure.h>
 #include <ArduinoJson.h>
+#include <Preferences.h>  // memória NVS do ESP32 (não apaga ao desligar)
 
 #if !defined(OTA_USUARIO) || !defined(OTA_SENHA)
 #error "Adicione OTA_USUARIO e OTA_SENHA no segredos.h (veja o segredos_exemplo.h)"
@@ -53,6 +54,10 @@ XPT2046_Touchscreen ts(XPT2046_CS, XPT2046_IRQ);
 
 // Controle de Tela e Tempo
 int telaAtual = 0;                // 0=Menu, 1=Futebol, 2=Basquete, 3=Vôlei, 4=Tênis, 5=Jiu-Jitsu, 6=Padel
+// Jogo guardado na memória: ir ao MENU não apaga a partida. Tocar no mesmo
+// esporte continua o jogo; ENCERRAR (no menu) libera para um jogo novo.
+bool jogoEmAndamento = false;
+int telaJogo = 0;                 // tela do esporte do jogo em andamento (1 a 6)
 unsigned long inicioTimer = 0;    // millis() de quando deu play
 unsigned long tempoPausado = 0;   // tempo acumulado antes da última pausa
 bool timerRodando = false;
@@ -99,6 +104,19 @@ struct Estado {
 const int MAX_HISTORICO = 30;
 Estado historico[MAX_HISTORICO];
 int nHistorico = 0;
+
+// Jogo inteiro gravado na NVS (ver seção 10.1). Fica aqui em cima porque a
+// IDE do Arduino cria os protótipos das funções antes do primeiro uso.
+struct EstadoSalvo {
+  uint8_t versao;
+  bool jogoEmAndamento, timerRodando, periodoEncerrado, setEncerrado, tiebreak;
+  int telaJogo;
+  long partidaId;
+  int placarA, placarB, faltasA, faltasB, setsA, setsB, gamesA, gamesB;
+  int vantagensA, vantagensB, punicoesA, punicoesB, periodo;
+  uint32_t tempoMs;               // tempo do relógio no momento da gravação
+  char modo[12], nomeA[25], nomeB[25], historicoSets[24];
+};
 
 
 // ============================================================================
@@ -350,6 +368,7 @@ void desenharIP() {
 void inicioOTA() {
   atualizandoOTA = true;
   pausarTimer();
+  salvarSeMudou(true);                     // o ESP reinicia no fim: guarda o jogo agora
   ultimoPorcento = -1;
   tft.fillScreen(TFT_BLACK);
   tft.setTextDatum(MC_DATUM);
@@ -533,9 +552,27 @@ bool tocouMenu(int x, int y) {
   return tocouEm(x, y, 0, 0, 70, 40);
 }
 
+// Vai ao menu SEM apagar o jogo: só pausa o relógio (os pontos ficam na memória)
 void voltarMenu() {
+  if (timerRodando) {
+    pausarTimer();
+    registrarEvento("pausa", 0);
+  }
   telaAtual = 0;
-  zerarTimer();
+  telaInicial();
+}
+
+// Volta para a tela do jogo em andamento, do jeito que estava
+void continuarJogo() {
+  telaAtual = telaJogo;
+  redesenharTela();
+}
+
+// Botão ENCERRAR do menu: dá o jogo por terminado e libera o placar
+void encerrarJogo() {
+  if (!jogoEmAndamento) return;
+  registrarEvento("fim", 0);               // sai com o placar final do jogo
+  jogoEmAndamento = false;
   telaInicial();
 }
 
@@ -574,27 +611,66 @@ void desenharBola(){
    tft.fillCircle(250, 120, 80, 0x001F);
 }
 
+// Resumo do jogo guardado, ex.: "GREMIO 2 x 1 INTER".
+// Vôlei, tênis e padel mostram os sets.
+String resumoJogo() {
+  bool porSets = (telaJogo == 3 || telaJogo == 4 || telaJogo == 6);
+  int a = porSets ? setsA : placarA;
+  int b = porSets ? setsB : placarB;
+  return nomeA + " " + String(a) + " x " + String(b) + " " + nomeB + (porSets ? " (sets)" : "");
+}
+
+// Área do botão ENCERRAR (só aparece com jogo em andamento)
+const int ENC_X = 5, ENC_Y = 195, ENC_W = 120, ENC_H = 35;
+
 void telaInicial(){
   tft.fillScreen(TFT_BLACK);
   tft.setTextSize(2);
+  tft.setTextColor(TFT_WHITE, TFT_BLACK);
   tft.drawString("Selecione o modo", 20, 10);
-  int posy1 = 80;
-  int posy2 = 140; 
-  //tft.drawRoundRect(posição x, pos y, largura, altura, arredondamento, cor da borda);   
-  tft.drawRoundRect(5, posy1, 105, 40, 20, 0x001F);
-  tft.drawString("Futebol", 20, posy1 + 10);   //x+y=110
-  tft.drawRoundRect(110, posy1, 105, 40, 20, 0x001F);
-  tft.drawString("Basquete", 115, posy1 + 10); //x+y=205
-  tft.drawRoundRect(215, posy1, 105, 40, 20, 0x001F);
-  tft.drawString("Volei", 240, posy1 + 10);    //x+y=330
 
-  tft.drawRoundRect(5, posy2, 105, 40, 20, 0x001F);
-  tft.drawString("Tenis", 30, 150);            //x+y= 180
-  tft.drawRoundRect(110, posy2, 105, 40, 20, 0x001F);
-  tft.drawString("JiuJitsu", 115, posy2 + 10); //x+y= 265
-  tft.drawRoundRect(215, posy2, 105, 40, 20, 0x001F);
-  tft.drawString("Padel", 240, posy2 + 10);    //x+y=390
+  // 6 botões: 3 em cima, 3 embaixo. O esporte do jogo em andamento fica verde.
+  const char* nomes[] = {"Futebol", "Basquete", "Volei", "Tenis", "JiuJitsu", "Padel"};
+  tft.setTextDatum(MC_DATUM);
+  for (int i = 0; i < 6; i++) {
+    int bx = 5 + (i % 3) * 105;
+    int by = (i < 3) ? 80 : 140;
+    bool emJogo = jogoEmAndamento && telaJogo == i + 1;
+    uint16_t cor = emJogo ? TFT_GREEN : 0x001F;
+    tft.drawRoundRect(bx, by, 105, 40, 20, cor);
+    tft.setTextColor(emJogo ? TFT_GREEN : TFT_WHITE, TFT_BLACK);
+    tft.drawString(nomes[i], bx + 52, by + 20);
+  }
+
+  if (jogoEmAndamento) {
+    // Linha "Em jogo": tamanho 2 se couber, senão tamanho 1
+    String resumo = resumoJogo();
+    tft.setTextSize(2);
+    if (tft.textWidth(resumo) > 310) tft.setTextSize(1);
+    tft.setTextColor(TFT_GREEN, TFT_BLACK);
+    tft.drawString(resumo, 160, 52);
+
+    tft.setTextSize(2);
+    tft.setTextColor(TFT_RED, TFT_BLACK);
+    tft.drawRoundRect(ENC_X, ENC_Y, ENC_W, ENC_H, 8, TFT_RED);
+    tft.drawString("ENCERRAR", ENC_X + ENC_W / 2, ENC_Y + ENC_H / 2);
+  }
+  tft.setTextDatum(TL_DATUM);
+  tft.setTextColor(TFT_WHITE, TFT_BLACK);
   desenharIP();                                // IP no canto, para achar a OTA
+}
+
+// Tocou em outro esporte com um jogo em andamento: avisa e não apaga nada
+void avisarJogoEmAndamento() {
+  tft.fillRect(0, 40, 320, 30, TFT_BLACK);
+  tft.setTextSize(2);
+  tft.setTextDatum(MC_DATUM);
+  tft.setTextColor(TFT_RED, TFT_BLACK);
+  tft.drawString("Encerre o jogo atual", 160, 52);
+  tft.setTextDatum(TL_DATUM);
+  tft.setTextColor(TFT_WHITE, TFT_BLACK);
+  delay(1500);
+  telaInicial();
 }
 
 
@@ -1151,10 +1227,12 @@ void desenharPlacarJiuJitsu(String lutadorA, String lutadorB){
 // ============================================================================
 
 // Jogo sem nada a perder: dá para trocar de partida sem apagar um jogo rodando.
-// Menu, relógio pausado (futebol/basquete/jiu-jitsu), no vôlei set encerrado / 0 x 0,
-// no tênis/padel entre um game e outro.
+// Menu sem jogo guardado, relógio pausado (futebol/basquete/jiu-jitsu), no vôlei
+// set encerrado / 0 x 0, no tênis/padel entre um game e outro.
+// Menu COM jogo guardado não conta como parado: a partida do celular espera
+// o jogo ser encerrado (ENCERRAR) ou retomado e pausado (ou usar "Substituir").
 bool jogoParado() {
-  if (telaAtual == 0) return true;
+  if (telaAtual == 0) return !jogoEmAndamento;
   if (telaAtual == 3) return setEncerrado || (placarA == 0 && placarB == 0);
   if (telaAtual == 4 || telaAtual == 6) return fimTenis() || (placarA == 0 && placarB == 0);
   return !timerRodando;
@@ -1206,8 +1284,105 @@ void aplicarPartida(String modo, String timeA, String timeB){
   else if (modo == "jiujitsu") telaAtual = 5;
   else if (modo == "padel")    telaAtual = 6;
   else                         telaAtual = 0;
+  telaJogo = telaAtual;
+  jogoEmAndamento = (telaAtual != 0);
   redesenharTela();
   if (telaAtual != 0) registrarEvento("inicio", 0);
+}
+
+
+// ============================================================================
+// 10.1 MEMÓRIA (NVS): O JOGO SOBREVIVE A DESLIGAR E À OTA
+// ============================================================================
+// O jogo inteiro vira um bloco de bytes gravado na NVS (flash) do ESP32.
+// Grava só quando algo muda (ponto, falta, set, pausa...). Com o relógio
+// rodando, grava o tempo a cada 30 s: ao religar perde no máximo isso.
+// ENCERRAR grava jogoEmAndamento = false, que é o mesmo que "apagar".
+// Mudou o struct? Aumente a VERSAO_ESTADO (o estado antigo é ignorado).
+// (o struct EstadoSalvo fica lá em cima, na seção 1)
+const uint8_t VERSAO_ESTADO = 1;
+const unsigned long INTERVALO_GRAVAR_RELOGIO = 30000;
+
+Preferences memoria;
+EstadoSalvo ultimoGravado;
+unsigned long ultimaGravacao = 0;
+
+void montarEstado(EstadoSalvo &s) {
+  memset(&s, 0, sizeof(s));       // zera os "buracos" do struct (o memcmp compara tudo)
+  s.versao = VERSAO_ESTADO;
+  s.jogoEmAndamento = jogoEmAndamento;
+  s.timerRodando = timerRodando;
+  s.periodoEncerrado = periodoEncerrado;
+  s.setEncerrado = setEncerrado;
+  s.tiebreak = tiebreak;
+  s.telaJogo = telaJogo;
+  s.partidaId = partidaAtualId;
+  s.placarA = placarA;       s.placarB = placarB;
+  s.faltasA = faltasA;       s.faltasB = faltasB;
+  s.setsA = setsA;           s.setsB = setsB;
+  s.gamesA = gamesA;         s.gamesB = gamesB;
+  s.vantagensA = vantagensA; s.vantagensB = vantagensB;
+  s.punicoesA = punicoesA;   s.punicoesB = punicoesB;
+  s.periodo = periodo;
+  s.tempoMs = tempoDecorrido();
+  strlcpy(s.modo, modoAtual.c_str(), sizeof(s.modo));
+  strlcpy(s.nomeA, nomeA.c_str(), sizeof(s.nomeA));
+  strlcpy(s.nomeB, nomeB.c_str(), sizeof(s.nomeB));
+  strlcpy(s.historicoSets, historicoSets, sizeof(s.historicoSets));
+}
+
+void gravarEstado(EstadoSalvo &s) {
+  memoria.putBytes("estado", &s, sizeof(s));
+  ultimoGravado = s;
+  ultimaGravacao = millis();
+}
+
+// Chamado no fim de todo loop(). forcar = grava mesmo sem mudança (antes da OTA).
+void salvarSeMudou(bool forcar) {
+  EstadoSalvo s;
+  montarEstado(s);
+  uint32_t tempo = s.tempoMs;      // o relógio muda sempre: compara o resto
+  s.tempoMs = ultimoGravado.tempoMs;
+  bool igual = memcmp(&s, &ultimoGravado, sizeof(s)) == 0;
+  s.tempoMs = tempo;
+
+  bool gravarRelogio = s.timerRodando && millis() - ultimaGravacao >= INTERVALO_GRAVAR_RELOGIO;
+  if (forcar || !igual || gravarRelogio) gravarEstado(s);
+}
+
+// No setup(): devolve true se havia um jogo em andamento salvo
+bool carregarEstado() {
+  memoria.begin("placar", false);
+  EstadoSalvo s;
+  if (memoria.getBytesLength("estado") != sizeof(s)) return false;
+  memoria.getBytes("estado", &s, sizeof(s));
+  if (s.versao != VERSAO_ESTADO || !s.jogoEmAndamento) return false;
+
+  jogoEmAndamento = true;
+  telaJogo = s.telaJogo;
+  partidaAtualId = s.partidaId;
+  periodoEncerrado = s.periodoEncerrado;
+  setEncerrado = s.setEncerrado;
+  tiebreak = s.tiebreak;
+  placarA = s.placarA;       placarB = s.placarB;
+  faltasA = s.faltasA;       faltasB = s.faltasB;
+  setsA = s.setsA;           setsB = s.setsB;
+  gamesA = s.gamesA;         gamesB = s.gamesB;
+  vantagensA = s.vantagensA; vantagensB = s.vantagensB;
+  punicoesA = s.punicoesA;   punicoesB = s.punicoesB;
+  periodo = s.periodo;
+  modoAtual = s.modo;
+  nomeA = s.nomeA;
+  nomeB = s.nomeB;
+  strlcpy(historicoSets, s.historicoSets, sizeof(historicoSets));
+  zerarTimer();                   // volta com o relógio PAUSADO no tempo salvo
+  tempoPausado = s.tempoMs;
+  nHistorico = 0;                 // o "desfazer" não é salvo
+
+  ultimoGravado = s;
+  ultimaGravacao = millis();
+  Serial.printf("Jogo restaurado: %s %d x %d %s\n", s.nomeA, placarA, placarB, s.nomeB);
+  return true;
 }
 
 
@@ -1232,7 +1407,11 @@ void setup() {
   filaPartidas = xQueueCreate(1, sizeof(Partida));
   filaEventos = xQueueCreate(TAMANHO_FILA_EVENTOS, sizeof(Evento));
   xTaskCreatePinnedToCore(tarefaRede, "rede", 12288, NULL, 1, NULL, 0);
-  
+
+  // Jogo salvo antes de desligar / da OTA: volta no MENU, com o esporte em
+  // verde (um toque continua). No menu, partida do celular sem "Substituir"
+  // espera o ENCERRAR, então o jogo salvo não é trocado sozinho.
+  carregarEstado();
   telaInicial();
 }
 
@@ -1243,11 +1422,17 @@ void loop() {
   // Partida nova deixada na fila pela tarefa de rede (não espera nada)
   Partida nova;
   if (xQueuePeek(filaPartidas, &nova, 0) == pdTRUE) {
+    // Jogo restaurado da memória e a partida do banco é outra: foi enviada
+    // com o placar desligado. Trata como partida nova (espera, igual às outras).
+    if (nova.primeira && jogoEmAndamento && nova.id != partidaAtualId) nova.primeira = false;
+
     if (nova.primeira) {                           // ao ligar: só guarda os nomes
       xQueueReceive(filaPartidas, &nova, 0);
-      partidaAtualId = nova.id;
-      nomeA = nova.timeA;
-      nomeB = nova.timeB;
+      if (!jogoEmAndamento) {                      // jogo restaurado já tem os nomes
+        partidaAtualId = nova.id;
+        nomeA = nova.timeA;
+        nomeB = nova.timeB;
+      }
     } else if (nova.substituir || jogoParado()) {  // senão, fica esperando na fila
       xQueueReceive(filaPartidas, &nova, 0);
       partidaAtualId = nova.id;
@@ -1267,7 +1452,14 @@ void loop() {
       for (int i = 0; i < 6; i++) {
         int bx = 5 + (i % 3) * 105;
         int by = (i < 3) ? 80 : 140;
-        if (tocouEm(x, y, bx, by, 105, 40)) aplicarPartida(modos[i], nomeA, nomeB);
+        if (!tocouEm(x, y, bx, by, 105, 40)) continue;
+        if (!jogoEmAndamento)          aplicarPartida(modos[i], nomeA, nomeB); // jogo novo
+        else if (telaJogo == i + 1)    continuarJogo();                        // mesmo esporte
+        else                           avisarJogoEmAndamento();                // outro esporte
+        break;
+      }
+      if (jogoEmAndamento && telaAtual == 0 && tocouEm(x, y, ENC_X, ENC_Y, ENC_W, ENC_H)) {
+        encerrarJogo();
       }
     } else if (tocouMenu(x, y)) {                    // botão MENU (todas as telas de jogo)
       voltarMenu();
@@ -1430,4 +1622,6 @@ void loop() {
     if (apertou(BOTAO_B)) pontoJiu(false, 0);
     if (apertou(BOTAO_C)) desfazer();
   }
+
+  salvarSeMudou(false);              // grava na NVS se o jogo mudou
 }

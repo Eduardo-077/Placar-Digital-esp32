@@ -1,0 +1,175 @@
+ETAPAS - DESENVOLVIMENTO FINAL
+Criado em 29/11/2026
+================================================================
+Base: leitura do placar_CYD.ino, placar.html, SQL do Supabase e
+roteiro_ferramentas.txt em 29/11/2026.
+
+Dois problemas para resolver:
+1) Marcar pontos, voltar ao menu e entrar de novo: a partida volta
+   para 0 x 0. Ela precisa ficar gravada.
+2) O HTML precisa EXIBIR as partidas que estão acontecendo (só
+   mostrar, sem alterar nada).
+
+
+----------------------------------------------------------------
+DIAGNÓSTICO
+----------------------------------------------------------------
+Problema 1 - por que a partida zera:
+- Tocar num esporte no menu chama aplicarPartida() (loop(), toque do
+  menu). Essa função zera placar, sets, games, faltas e o relógio.
+- voltarMenu() também chama zerarTimer().
+- Nada é salvo na memória do ESP (não há Preferences/NVS): se o
+  placar desligar ou reiniciar pela OTA, a partida se perde.
+- jogoParado() considera o menu como "parado". Se houver uma partida
+  esperando na fila (enviada sem "Substituir"), ela entra assim que
+  se vai ao menu e apaga o jogo em andamento.
+
+Problema 2 - por que o HTML não mostra o placar:
+- Hoje ele só mostra os nomes da última partida enviada.
+- O placar está na tabela eventos, mas faltam dados:
+    - Tênis/padel: games (gamesA/gamesB) não são enviados.
+    - Futebol/basquete: faltas não são enviadas.
+    - Jiu-jitsu: vantagens e punições não são enviadas.
+    - Relógio: não dá para saber se está rodando ou pausado.
+    - Basquete: a troca de quarto (botão C) não gera evento.
+
+
+================================================================
+ETAPA 1 - PARTIDA NÃO ZERAR AO VOLTAR AO MENU (ESP)  [FEITA, FALTA TESTAR NA PLACA]
+================================================================
+Feito em 29/11/2026 (placar_CYD.ino, compila sem erro):
+- Variáveis jogoEmAndamento e telaJogo (esporte do jogo guardado).
+- voltarMenu() só PAUSA o relógio (e manda evento "pausa" se estava
+  rodando). Pontos, sets, games, faltas, período e tempo ficam na RAM.
+- Menu:
+    - O esporte do jogo em andamento aparece em VERDE, com a linha
+      "GREMIO 2 x 1 INTER" (vôlei/tênis/padel mostram os sets).
+    - Tocar no esporte verde: continua o jogo (continuarJogo()).
+    - Tocar em OUTRO esporte: NÃO apaga; mostra "Encerre o jogo
+      atual" (mudança do plano, para não perder um jogo sem querer).
+    - Botão ENCERRAR (canto inferior esquerdo): manda o evento "fim"
+      e libera o placar para um jogo novo.
+- jogoParado(): menu com jogo guardado não conta como parado. Partida
+  do celular sem "Substituir" espera o ENCERRAR (ou o jogo ser
+  retomado e pausado). Com "Substituir" troca na hora, como antes.
+Ainda NÃO sobrevive a desligar/reiniciar (isso é a Etapa 2).
+Teste na placa:
+  a) Marcar pontos, MENU, tocar no esporte verde: placar igual.
+  b) Futebol/basquete/jiu: relógio rodando, MENU, voltar: relógio
+     pausado no mesmo tempo; tocar retoma.
+  c) Com jogo guardado, tocar em outro esporte: aviso, nada muda.
+  d) ENCERRAR, depois escolher um esporte: começa 0 x 0.
+  e) Enviar partida pelo celular sem "Substituir" com o placar no
+     menu e jogo guardado: só entra depois do ENCERRAR.
+
+
+================================================================
+ETAPA 2 - PLACAR GRAVADO MESMO SE DESLIGAR (ESP, NVS)  [FEITA, FALTA TESTAR NA PLACA]
+================================================================
+Feito em 29/11/2026 (placar_CYD.ino, seção 10.1, compila sem erro):
+- Preferences.h, namespace "placar", chave "estado". O jogo inteiro
+  vai num struct EstadoSalvo: modo, nomes, id da partida, placar,
+  faltas, sets, games, tiebreak, sets jogados, vantagens, punições,
+  período, intervalo/set encerrado e tempo do relógio.
+- salvarSeMudou() no fim do loop(): grava só quando algo muda.
+  Com o relógio rodando, grava o tempo a cada 30 s (ao religar perde
+  no máximo isso). Antes da OTA grava na hora.
+- Ao ligar: o jogo volta e o placar abre no MENU com o esporte em
+  verde (um toque continua), relógio pausado no tempo salvo.
+  Abrir no menu é de propósito: assim uma partida do celular sem
+  "Substituir" não troca o jogo salvo sozinha.
+- Partida do banco ao ligar: se for a mesma do jogo salvo, nada muda;
+  se for outra (enviada com o placar desligado), espera como partida
+  nova (entra no ENCERRAR, ou na hora se tiver "Substituir").
+- "Apagar" = ENCERRAR grava jogoEmAndamento = false.
+- O "desfazer" (botão C no tênis/padel/jiu) não é salvo: depois de
+  religar, começa vazio.
+- Mudou o struct EstadoSalvo? Aumentar VERSAO_ESTADO (o estado
+  antigo é ignorado, em vez de ser lido errado).
+Teste na placa:
+  a) Marcar pontos, tirar da tomada, ligar: menu com o esporte
+     verde e o placar certo; tocar continua o jogo.
+  b) Futebol com o relógio rodando ~1 min, tirar da tomada: volta
+     pausado com no máximo 30 s a menos.
+  c) Tênis no meio de um set (games, 15/30/40, sets jogados) e
+     vôlei no 3º set: tudo volta igual.
+  d) Atualizar pela OTA no meio do jogo: volta igual.
+  e) ENCERRAR, tirar da tomada, ligar: menu normal, sem jogo.
+
+
+================================================================
+ETAPA 3 - MANDAR OS DADOS QUE FALTAM PARA O SUPABASE
+================================================================
+1. Criar supabase/etapa4_ao_vivo.sql (pode rodar várias vezes):
+   - Novas colunas em eventos: games_a, games_b, faltas_a, faltas_b,
+     extra_a, extra_b (vantagens/punições no jiu-jitsu) e rodando
+     (relógio rodando ou não).
+   - Atualizar a função registrar_evento com os parâmetros novos
+     (com default, para não quebrar o firmware antigo).
+2. No ESP: incluir os campos novos no struct Evento, em
+   registrarEvento() e em enviarEventos(). Gerar evento na troca de
+   quarto do basquete.
+3. Node-RED: passar os campos novos para o InfluxDB. Assim o
+   Grafana também ganha games e faltas.
+4. Teste: marcar pontos em cada esporte e conferir as colunas novas
+   no Supabase (Table Editor -> eventos).
+
+
+================================================================
+ETAPA 4 - HTML QUE SÓ EXIBE AS PARTIDAS EM ANDAMENTO
+================================================================
+1. Criar uma página nova, ao_vivo.html, sem formulário e sem PIN.
+   O placar.html continua sendo a página de enviar partidas.
+2. A cada 3 s, ler o último evento de cada partida que ainda não
+   teve evento "fim". A página só lê o banco, nunca grava.
+3. Um cartão por partida, no formato de cada esporte:
+     Futebol        gols, tempo, acréscimo, faltas
+     Basquete       pontos, quarto, faltas
+     Vôlei          pontos do set atual e sets
+     Tênis / padel  0/15/30/40, games e sets
+     Jiu-jitsu      pontos, vantagens, punições
+4. O relógio anda sozinho na página quando rodando = true.
+   Mostrar "Sem sinal há X min" se não chegar evento.
+5. Colocar um link "Ver ao vivo" no placar.html.
+Obs.: dá para começar só com o que já existe (pontos, sets e
+período), mas tênis, faltas e o relógio dependem da Etapa 3.
+
+
+================================================================
+ETAPA 5 - O QUE FALTA DAS FERRAMENTAS DA DISCIPLINA
+================================================================
+  Ferramenta              Falta
+  ----------------------  ---------------------------------------------
+  ZeroTier                Criar a rede, instalar no PC do Docker e nos
+                          notebooks, testar o Grafana pelo IP do
+                          ZeroTier (passo 11 do
+                          servidor/roteiro_servidor_windows.txt).
+  Node-RED                Senha no editor (adminAuth) antes de abrir
+                          pelo ZeroTier.
+  Tinkercad               Circuito: Tinkercad com o Uno representando
+                          a placa, ou Wokwi (tem ESP32 e ILI9341).
+                          Conferir os furos da carcaça 3D.
+  Git / GitHub            README.md, commits de cada integrante,
+                          git tag v1.0 na entrega. Apagar o
+                          placar_CYD/.gitignore.save (parece lixo).
+  Grafana (opcional)      Alerta de placar offline e gráfico de
+                          partidas por esporte.
+  Node-RED (opcional)     Aviso de placar offline ou resultado final
+                          por mensagem.
+
+Depois disso:
+- Relatório final com a tabela "ferramenta -> como foi usada".
+- Ensaiar o TESTE FINAL do roteiro_ferramentas.txt, agora também
+  com:
+    - desligar o ESP no meio do jogo e ver o placar voltar;
+    - acompanhar o jogo ao vivo no celular (ao_vivo.html).
+
+
+----------------------------------------------------------------
+ORDEM SUGERIDA
+----------------------------------------------------------------
+  Etapa 1 -> Etapa 2 -> Etapa 3 -> Etapa 4, depois Etapa 5.
+- Etapas 1 e 2 resolvem o problema 1.
+- Etapa 4 depende da 3 para mostrar tênis, faltas e o relógio.
+- Etapa 5 não depende do código: outra pessoa do grupo pode fazer
+  em paralelo.
