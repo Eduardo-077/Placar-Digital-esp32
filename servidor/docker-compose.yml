@@ -40,9 +40,13 @@ services:
       - "3000:3000"
     volumes:
       - grafana-dados:/var/lib/grafana
+      # Conexão com o InfluxDB e dashboard prontos (pasta grafana/ do repositório)
+      - ./grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./grafana/dashboards:/etc/grafana/dashboards:ro
     environment:
       GF_SECURITY_ADMIN_USER: ${GRAFANA_USUARIO}
       GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_SENHA}
+      INFLUX_TOKEN: ${INFLUX_TOKEN}   # usado no provisioning/datasources/influxdb.yml
     depends_on:
       - influxdb
 

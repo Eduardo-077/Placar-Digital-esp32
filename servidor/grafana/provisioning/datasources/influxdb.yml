@@ -1,0 +1,17 @@
+# Conexão do Grafana com o InfluxDB, criada sozinha quando o Grafana sobe.
+# O token vem do .env (INFLUX_TOKEN), passado pelo docker-compose.yml.
+apiVersion: 1
+
+datasources:
+  - name: InfluxDB
+    uid: influxdb-placar        # o dashboard procura por este uid
+    type: influxdb
+    access: proxy
+    url: http://influxdb:8086   # nome do serviço no docker-compose
+    isDefault: true
+    jsonData:
+      version: Flux
+      organization: placar
+      defaultBucket: placar
+    secureJsonData:
+      token: $INFLUX_TOKEN

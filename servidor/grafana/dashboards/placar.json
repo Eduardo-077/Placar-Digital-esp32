@@ -1,0 +1,451 @@
+{
+  "uid": "placar-digital",
+  "title": "Placar Digital",
+  "tags": [
+    "placar"
+  ],
+  "timezone": "browser",
+  "refresh": "5s",
+  "time": {
+    "from": "now-3h",
+    "to": "now"
+  },
+  "schemaVersion": 39,
+  "version": 1,
+  "editable": true,
+  "graphTooltip": 1,
+  "panels": [
+    {
+      "id": 1,
+      "type": "stat",
+      "title": "Placar",
+      "datasource": {
+        "type": "influxdb",
+        "uid": "influxdb-placar"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 0,
+        "w": 4,
+        "h": 5
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "influxdb",
+            "uid": "influxdb-placar"
+          },
+          "query": "// ONLINE se a última telemetria tem menos de 3 min (o ESP manda a cada ~60 s)\nfrom(bucket: \"placar\")\n  |> range(start: -1d)\n  |> filter(fn: (r) => r._measurement == \"telemetria\" and r._field == \"uptime_s\")\n  |> group()\n  |> last()\n  |> map(fn: (r) => ({\n      _time: r._time,\n      _value: if int(v: now()) - int(v: r._time) < 180000000000 then 1 else 0\n  }))"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "noValue": "OFFLINE",
+          "mappings": [
+            {
+              "type": "value",
+              "options": {
+                "0": {
+                  "text": "OFFLINE",
+                  "color": "red",
+                  "index": 0
+                },
+                "1": {
+                  "text": "ONLINE",
+                  "color": "green",
+                  "index": 1
+                }
+              }
+            }
+          ],
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "red",
+                "value": null
+              },
+              {
+                "color": "green",
+                "value": 1
+              }
+            ]
+          },
+          "color": {
+            "mode": "thresholds"
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "values": false,
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": ""
+        },
+        "textMode": "value",
+        "colorMode": "background",
+        "graphMode": "none",
+        "justifyMode": "center",
+        "orientation": "auto",
+        "showPercentChange": false,
+        "wideLayout": true
+      }
+    },
+    {
+      "id": 2,
+      "type": "stat",
+      "title": "Partida atual",
+      "datasource": {
+        "type": "influxdb",
+        "uid": "influxdb-placar"
+      },
+      "gridPos": {
+        "x": 4,
+        "y": 0,
+        "w": 12,
+        "h": 5
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "influxdb",
+            "uid": "influxdb-placar"
+          },
+          "query": "// Início da partida atual = último evento \"inicio\"\nini = from(bucket: \"placar\")\n  |> range(start: -30d)\n  |> filter(fn: (r) => r._measurement == \"evento\" and r.tipo == \"inicio\")\n  |> pivot(rowKey: [\"_time\"], columnKey: [\"_field\"], valueColumn: \"_value\")\n  |> group()\n  |> sort(columns: [\"_time\"])\n  |> last(column: \"_time\")\n  |> findRecord(fn: (key) => true, idx: 0)\n\nfrom(bucket: \"placar\")\n  |> range(start: ini._time)\n  |> filter(fn: (r) => r._measurement == \"evento\")\n  |> pivot(rowKey: [\"_time\"], columnKey: [\"_field\"], valueColumn: \"_value\")\n  |> group()\n  |> sort(columns: [\"_time\"])\n  |> last(column: \"_time\")\n  |> map(fn: (r) => ({\n      _time: r._time,\n      placar: r.time_a + \"   \" + string(v: int(v: r.placar_a)) + \" x \" + string(v: int(v: r.placar_b)) + \"   \" + r.time_b\n  }))"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "fixed",
+            "fixedColor": "text"
+          },
+          "noValue": "sem partida"
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "values": false,
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "/^placar$/"
+        },
+        "textMode": "value",
+        "colorMode": "none",
+        "graphMode": "none",
+        "justifyMode": "center",
+        "orientation": "auto",
+        "text": {
+          "valueSize": 48
+        },
+        "showPercentChange": false,
+        "wideLayout": true
+      }
+    },
+    {
+      "id": 3,
+      "type": "stat",
+      "title": "Situação",
+      "datasource": {
+        "type": "influxdb",
+        "uid": "influxdb-placar"
+      },
+      "gridPos": {
+        "x": 16,
+        "y": 0,
+        "w": 8,
+        "h": 5
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "influxdb",
+            "uid": "influxdb-placar"
+          },
+          "query": "import \"strings\"\n\n// Início da partida atual = último evento \"inicio\"\nini = from(bucket: \"placar\")\n  |> range(start: -30d)\n  |> filter(fn: (r) => r._measurement == \"evento\" and r.tipo == \"inicio\")\n  |> pivot(rowKey: [\"_time\"], columnKey: [\"_field\"], valueColumn: \"_value\")\n  |> group()\n  |> sort(columns: [\"_time\"])\n  |> last(column: \"_time\")\n  |> findRecord(fn: (key) => true, idx: 0)\n\nfrom(bucket: \"placar\")\n  |> range(start: ini._time)\n  |> filter(fn: (r) => r._measurement == \"evento\")\n  |> pivot(rowKey: [\"_time\"], columnKey: [\"_field\"], valueColumn: \"_value\")\n  |> group()\n  |> sort(columns: [\"_time\"])\n  |> last(column: \"_time\")\n  |> map(fn: (r) => {\n      sets = if r.modo == \"volei\" or r.modo == \"tenis\" or r.modo == \"padel\"\n             then \"  |  sets \" + string(v: int(v: r.sets_a)) + \"-\" + string(v: int(v: r.sets_b))\n             else \"\"\n      return {\n        _time: r._time,\n        situacao: strings.toUpper(v: r.modo) + \"  |  período \" + string(v: int(v: r.periodo)) + sets + \"  |  último: \" + r.tipo\n      }\n  })"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "fixed",
+            "fixedColor": "text"
+          },
+          "noValue": "sem partida"
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "values": false,
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "/^situacao$/"
+        },
+        "textMode": "value",
+        "colorMode": "none",
+        "graphMode": "none",
+        "justifyMode": "center",
+        "orientation": "auto",
+        "text": {
+          "valueSize": 18
+        },
+        "showPercentChange": false,
+        "wideLayout": true
+      }
+    },
+    {
+      "id": 4,
+      "type": "timeseries",
+      "title": "Evolução do placar",
+      "datasource": {
+        "type": "influxdb",
+        "uid": "influxdb-placar"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 5,
+        "w": 14,
+        "h": 11
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "influxdb",
+            "uid": "influxdb-placar"
+          },
+          "query": "// Início da partida atual = último evento \"inicio\"\nini = from(bucket: \"placar\")\n  |> range(start: -30d)\n  |> filter(fn: (r) => r._measurement == \"evento\" and r.tipo == \"inicio\")\n  |> pivot(rowKey: [\"_time\"], columnKey: [\"_field\"], valueColumn: \"_value\")\n  |> group()\n  |> sort(columns: [\"_time\"])\n  |> last(column: \"_time\")\n  |> findRecord(fn: (key) => true, idx: 0)\n\nfrom(bucket: \"placar\")\n  |> range(start: ini._time)\n  |> filter(fn: (r) => r._measurement == \"evento\" and (r._field == \"placar_a\" or r._field == \"placar_b\"))\n  |> pivot(rowKey: [\"_time\"], columnKey: [\"_field\"], valueColumn: \"_value\")\n  |> group()\n  |> sort(columns: [\"_time\"])\n  |> keep(columns: [\"_time\", \"placar_a\", \"placar_b\"])\n  // as linhas ganham o nome dos times\n  |> rename(fn: (column) => if column == \"placar_a\" then ini.time_a else if column == \"placar_b\" then ini.time_b else column)"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "custom": {
+            "drawStyle": "line",
+            "lineInterpolation": "stepAfter",
+            "lineWidth": 3,
+            "fillOpacity": 10,
+            "showPoints": "always",
+            "pointSize": 6,
+            "spanNulls": true
+          },
+          "decimals": 0,
+          "min": 0,
+          "color": {
+            "mode": "palette-classic"
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "none"
+        }
+      }
+    },
+    {
+      "id": 5,
+      "type": "table",
+      "title": "Eventos da partida",
+      "datasource": {
+        "type": "influxdb",
+        "uid": "influxdb-placar"
+      },
+      "gridPos": {
+        "x": 14,
+        "y": 5,
+        "w": 10,
+        "h": 11
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "influxdb",
+            "uid": "influxdb-placar"
+          },
+          "query": "// Início da partida atual = último evento \"inicio\"\nini = from(bucket: \"placar\")\n  |> range(start: -30d)\n  |> filter(fn: (r) => r._measurement == \"evento\" and r.tipo == \"inicio\")\n  |> pivot(rowKey: [\"_time\"], columnKey: [\"_field\"], valueColumn: \"_value\")\n  |> group()\n  |> sort(columns: [\"_time\"])\n  |> last(column: \"_time\")\n  |> findRecord(fn: (key) => true, idx: 0)\n\nfrom(bucket: \"placar\")\n  |> range(start: ini._time)\n  |> filter(fn: (r) => r._measurement == \"evento\")\n  |> pivot(rowKey: [\"_time\"], columnKey: [\"_field\"], valueColumn: \"_value\")\n  |> group()\n  |> sort(columns: [\"_time\"], desc: true)\n  |> map(fn: (r) => {\n      s = int(v: r.tempo_jogo_s)\n      seg = s % 60\n      return {\n        Hora: r._time,\n        Evento: r.tipo,\n        Time: if r.equipe == \"A\" then r.time_a else if r.equipe == \"B\" then r.time_b else \"\",\n        Placar: string(v: int(v: r.placar_a)) + \" x \" + string(v: int(v: r.placar_b)),\n        Periodo: int(v: r.periodo),\n        Relogio: string(v: s / 60) + \":\" + (if seg < 10 then \"0\" else \"\") + string(v: seg)\n      }\n  })"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "custom": {
+            "align": "auto"
+          }
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Hora"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "time:HH:mm:ss"
+              },
+              {
+                "id": "custom.width",
+                "value": 90
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Periodo"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "Período"
+              },
+              {
+                "id": "custom.width",
+                "value": 70
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Relogio"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "Relógio"
+              },
+              {
+                "id": "custom.width",
+                "value": 75
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "showHeader": true,
+        "cellHeight": "sm"
+      },
+      "transformations": [
+        {
+          "id": "organize",
+          "options": {
+            "indexByName": {
+              "Hora": 0,
+              "Evento": 1,
+              "Time": 2,
+              "Placar": 3,
+              "Periodo": 4,
+              "Relogio": 5
+            },
+            "excludeByName": {},
+            "renameByName": {}
+          }
+        }
+      ]
+    },
+    {
+      "id": 6,
+      "type": "table",
+      "title": "Partidas encerradas",
+      "datasource": {
+        "type": "influxdb",
+        "uid": "influxdb-placar"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 16,
+        "w": 24,
+        "h": 8
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "influxdb",
+            "uid": "influxdb-placar"
+          },
+          "query": "// Partidas que chegaram ao fim (evento \"fim\") nos últimos 30 dias\nfrom(bucket: \"placar\")\n  |> range(start: -30d)\n  |> filter(fn: (r) => r._measurement == \"evento\" and r.tipo == \"fim\")\n  |> pivot(rowKey: [\"_time\"], columnKey: [\"_field\"], valueColumn: \"_value\")\n  |> group()\n  |> sort(columns: [\"_time\"], desc: true)\n  |> map(fn: (r) => {\n      sets = if r.modo == \"volei\" or r.modo == \"tenis\" or r.modo == \"padel\"\n             then \"  (sets \" + string(v: int(v: r.sets_a)) + \"-\" + string(v: int(v: r.sets_b)) + \")\"\n             else \"\"\n      return {\n        Hora: r._time,\n        Esporte: r.modo,\n        Resultado: r.time_a + \"  \" + string(v: int(v: r.placar_a)) + \" x \" + string(v: int(v: r.placar_b)) + \"  \" + r.time_b + sets\n      }\n  })"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "custom": {
+            "align": "auto"
+          }
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Hora"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "time:DD/MM HH:mm"
+              },
+              {
+                "id": "custom.width",
+                "value": 130
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Esporte"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 110
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "showHeader": true,
+        "cellHeight": "sm"
+      },
+      "transformations": [
+        {
+          "id": "organize",
+          "options": {
+            "indexByName": {
+              "Hora": 0,
+              "Esporte": 1,
+              "Resultado": 2
+            },
+            "excludeByName": {},
+            "renameByName": {}
+          }
+        }
+      ]
+    }
+  ],
+  "templating": {
+    "list": []
+  },
+  "annotations": {
+    "list": []
+  }
+}

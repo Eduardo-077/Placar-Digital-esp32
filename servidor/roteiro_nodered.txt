@@ -116,3 +116,39 @@ PRÓXIMO PASSO
 ----------------------------------------------------------------
 Fase 7: dashboard do Grafana (placar atual, evolução da partida,
 linha do tempo dos eventos, online/offline).
+
+
+================================================================
+FASE 7 - GRAFANA (DASHBOARD DA PARTIDA)
+================================================================
+A conexão com o InfluxDB e o dashboard já vêm prontos da pasta
+servidor/grafana/ (o Grafana carrega sozinho ao subir). O token é o
+INFLUX_TOKEN do .env (nada a configurar na tela).
+
+1. No PC servidor, pasta servidor:
+     git pull
+     docker compose up -d
+   (recria só o Grafana; usuários e senhas ficam)
+2. http://IP_DO_SERVIDOR:3000 -> Dashboards -> pasta Placar
+   -> "Placar Digital".
+3. O que tem no dashboard (atualiza a cada 5 s):
+     Placar             ONLINE/OFFLINE (telemetria com menos de 3 min)
+     Partida atual      GREMIO  2 x 1  INTER
+     Situação           modo, período, sets e último evento
+     Evolução do placar linha de cada time desde o último "inicio"
+     Eventos da partida gols, faltas, pausas... com o relógio do jogo
+     Partidas encerradas resultado das partidas com evento "fim"
+   "Partida atual" = tudo depois do último evento "inicio" (escolher
+   um esporte no placar ou mandar uma partida pelo celular).
+
+Problemas:
+  Painel com triângulo vermelho -> passar o mouse nele e mandar o erro.
+  Tudo "No data" / "sem partida" -> conferir o Data Explorer do InfluxDB
+    (Fase 5) e o intervalo de tempo no alto do Grafana (Last 3 hours).
+  "datasource InfluxDB already exists" nos logs
+    (docker compose logs grafana) -> apagar a conexão criada à mão em
+    Connections -> Data sources e rodar docker compose restart grafana.
+
+Para guardar mudanças feitas na tela: no dashboard, Export -> Export as
+JSON -> salvar por cima de servidor/grafana/dashboards/placar.json e
+fazer commit.

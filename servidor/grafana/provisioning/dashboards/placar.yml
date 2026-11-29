@@ -1,0 +1,12 @@
+# Carrega os dashboards da pasta servidor/grafana/dashboards (JSON).
+# Dá para mexer pela tela, mas para guardar no Git: Export -> JSON e
+# salvar por cima do arquivo em servidor/grafana/dashboards.
+apiVersion: 1
+
+providers:
+  - name: placar
+    folder: Placar
+    type: file
+    allowUiUpdates: true
+    options:
+      path: /etc/grafana/dashboards
