@@ -1,8 +1,9 @@
 ROTEIRO - O QUE FALTA PARA O PROJETO (FERRAMENTAS SUGERIDAS DA DISCIPLINA)
-Atualizado em 25/11/2026
+Atualizado em 29/11/2026
 ================================================================
 Base: Ferramentas.pdf (UFSM00278 - Projeto Integrador II) + estado do
-código em 25/11 (futebol, basquete e vôlei feitos; HTML + Supabase ok).
+código em 29/11 (6 esportes, OTA, eventos no Supabase, servidor com
+Node-RED + InfluxDB + Grafana funcionando de ponta a ponta).
 
 
 ----------------------------------------------------------------
@@ -11,13 +12,18 @@ SITUAÇÃO HOJE
   Ferramenta do PDF         Situação
   ------------------------  --------------------------------------------
   1. Git / GitHub           EM USO. Commits de 3 integrantes. Falta README.
-  2. Ubuntu Server          FALTA
-  3. ElegantOTA             FALTA
-  4. Grafana                FALTA
-  5. InfluxDB               FALTA
-  6. Node-RED               FALTA
-  7. ZeroTier               FALTA
+  2. Ubuntu Server          TROCADO por Docker Desktop num PC Windows
+                            (mesmo docker-compose.yml; ver
+                            servidor/roteiro_servidor_windows.txt).
+  3. ElegantOTA             PRONTO (http://IP_DO_PLACAR/update).
+  4. Grafana                PRONTO. Dashboard "Placar Digital".
+  5. InfluxDB               PRONTO. Bucket "placar".
+  6. Node-RED               PRONTO. Supabase -> InfluxDB.
+  7. ZeroTier               FALTA (passo 11 do roteiro_servidor_windows).
   8. Tinkercad              PARCIAL. Tem a carcaça em STL; falta o circuito.
+
+  Fases: 0, 1, 2, 4, 5, 6 e 7 concluídas. Fase 3 sem o ZeroTier.
+  Falta: ZeroTier, senha do Node-RED e Fase 8 (entrega).
 
 Não é obrigatório usar todas, mas cada uma pode ter um papel real no
 placar. A proposta abaixo encaixa todas sem mudar o que já funciona.
@@ -67,7 +73,7 @@ Dicas de gravação na CYD:
 
 
 ================================================================
-FASE 1 - TERMINAR O PLACAR
+FASE 1 - TERMINAR O PLACAR  [CONCLUÍDA]
 ================================================================
 - Telas de tênis, jiu-jitsu e padel (funções ainda vazias).
 - Ligar os botões Tenis / JiuJitsu / Padel na tela inicial.
@@ -81,8 +87,12 @@ FASE 1 - TERMINAR O PLACAR
 
 
 ================================================================
-FASE 2 - ELEGANTOTA (atualizar o ESP pelo Wi-Fi)
+FASE 2 - ELEGANTOTA (atualizar o ESP pelo Wi-Fi)  [CONCLUÍDA]
 ================================================================
+Feito: página em http://IP_DO_PLACAR/update (ou http://placar.local/update),
+login OTA_USUARIO/OTA_SENHA do segredos.h, IP no canto da tela inicial e
+barra de progresso na tela durante a atualização.
+Texto original do plano:
 Por que: com o placar fechado na carcaça 3D, não precisa abrir para
 ligar o USB.
 
@@ -109,8 +119,15 @@ Limite: só funciona na mesma rede do ESP (ver ZeroTier na Fase 3).
 
 
 ================================================================
-FASE 3 - SERVIDOR UBUNTU + ZEROTIER
+FASE 3 - SERVIDOR UBUNTU + ZEROTIER  [DOCKER PRONTO, FALTA ZEROTIER]
 ================================================================
+Feito: o servidor roda num PC Windows com Docker Desktop (opção extra,
+no lugar do Ubuntu), com o servidor/docker-compose.yml.
+Passo a passo: servidor/roteiro_servidor_windows.txt.
+Falta:
+- ZeroTier (passo 11 do roteiro_servidor_windows.txt).
+- Senha no editor do Node-RED (adminAuth) antes de abrir para fora.
+Texto original do plano:
 Onde rodar o Ubuntu Server (escolher um):
   a) Máquina virtual (VirtualBox) no notebook de alguém. Mais fácil.
   b) PC velho / Raspberry Pi. Fica ligado direto.
@@ -137,8 +154,23 @@ Onde rodar o Ubuntu Server (escolher um):
 
 
 ================================================================
-FASE 4 - EVENTOS DA PARTIDA (ESP -> SUPABASE)
+FASE 4 - EVENTOS DA PARTIDA (ESP -> SUPABASE)  [CONCLUÍDA]
 ================================================================
+Feito (supabase/etapa3_eventos.sql + placar_CYD.ino):
+- Tabela eventos com colunas a mais que o plano: modo, sets_a, sets_b,
+  periodo. Tipos: inicio, ponto, correcao, falta, vantagem, punicao,
+  play, pausa, fim_periodo, fim.
+- Gravação só por registrar_evento / registrar_telemetria, que conferem
+  o token do placar (coluna token da tabela segredos; PLACAR_TOKEN no
+  segredos.h). O placar_id vem do token.
+- No ESP: fila de 60 eventos. Sem internet eles esperam e são enviados
+  quando a rede volta; recusados pelo Supabase (4xx) são descartados.
+- Telemetria a cada 60 s. Decisão: serve só para ONLINE/OFFLINE no
+  Grafana. A luz (IO34) é enviada mas não é usada (o LDR da CYD lê ~0).
+- Tênis/padel: placar_a/placar_b são os pontos do game (0 a 3 =
+  0/15/30/40); o placar de verdade está em sets_a/sets_b.
+Ainda não feito: o bônus do HTML ao vivo (item 5).
+Texto original do plano:
 Hoje os dados só vão do celular para o ESP. Para ter gráficos, o ESP
 precisa mandar o que acontece no jogo.
 
@@ -164,8 +196,17 @@ precisa mandar o que acontece no jogo.
 
 
 ================================================================
-FASE 5 - NODE-RED (Supabase -> InfluxDB)
+FASE 5 - NODE-RED (Supabase -> InfluxDB)  [CONCLUÍDA]
 ================================================================
+Feito: servidor/nodered/flows.json (importar no editor).
+Passo a passo: servidor/roteiro_nodered.txt.
+- Eventos a cada 5 s, já com os nomes dos times (junta com partidas).
+- Última telemetria a cada 30 s.
+- Chaves do Supabase vêm do .env (SUPABASE_URL/SUPABASE_KEY), não ficam
+  no fluxo. Se o InfluxDB recusar a gravação, o contador volta e os
+  dados são reenviados (nó "erro no InfluxDB").
+- Automações (aviso de offline / resultado por mensagem): não feitas.
+Texto original do plano:
 Fluxo principal:
   [inject a cada 5 s] -> [http request: GET /rest/v1/eventos?id=gt.ULTIMO]
     -> [split] -> [function: monta o ponto do Influx] -> [influxdb out]
@@ -182,8 +223,15 @@ Automações (escolher 1 ou 2 para mostrar):
 
 
 ================================================================
-FASE 6 - INFLUXDB
+FASE 6 - INFLUXDB  [CONCLUÍDA]
 ================================================================
+Feito, com estas diferenças do plano:
+- evento: tag "equipe" no lugar de "time" (palavra reservada no
+  InfluxDB); fields a mais: sets_a, sets_b, periodo, time_a, time_b.
+- telemetria: só rssi, heap_livre, uptime_s.
+- Node-RED e Grafana usam o token de administrador (INFLUX_TOKEN do
+  .env). Opcional antes da entrega: token só de escrita para o Node-RED.
+Texto original do plano:
 - Bucket "placar".
 - Measurement "evento":
     tags:   placar_id, partida_id, modo, tipo, time
@@ -196,8 +244,15 @@ FASE 6 - INFLUXDB
 
 
 ================================================================
-FASE 7 - GRAFANA (dashboards)
+FASE 7 - GRAFANA (dashboards)  [CONCLUÍDA]
 ================================================================
+Feito: a conexão com o InfluxDB e o dashboard "Placar Digital" sobem
+sozinhos (servidor/grafana/provisioning e servidor/grafana/dashboards).
+Painéis: ONLINE/OFFLINE, partida atual, situação (modo/período/sets),
+evolução do placar, eventos da partida, partidas encerradas.
+"Partida atual" = tudo depois do último evento "inicio".
+Não feitos: partidas por esporte (gráfico de barras) e alerta do Grafana.
+Texto original do plano:
 - Data source: InfluxDB (linguagem Flux), com o token de leitura.
 - Painéis sugeridos:
     - Placar atual (Stat): nomes + pontos da partida em andamento.
@@ -227,7 +282,19 @@ FASE 8 - TINKERCAD, DOCUMENTAÇÃO E ENTREGA
 
 
 ----------------------------------------------------------------
-ORDEM SUGERIDA
+PRÓXIMOS PASSOS (29/11/2026)
+----------------------------------------------------------------
+1. Senha do Node-RED + ZeroTier (fecha a Fase 3).
+2. README.md (Fase 8).
+3. Circuito no Wokwi ou Tinkercad (Fase 8).
+4. Ensaiar o TESTE FINAL abaixo, principalmente o item 3 (roteador
+   desligado).
+5. Relatório e git tag v1.0.
+Opcionais: token só de escrita no Node-RED, HTML com placar ao vivo,
+aviso de placar offline pelo Node-RED.
+
+----------------------------------------------------------------
+ORDEM SUGERIDA (original)
 ----------------------------------------------------------------
   Fase 0 -> Fase 1 -> Fase 2 (OTA, rápida e independente)
          -> Fase 3 -> Fase 4 -> Fase 5 -> Fase 6 -> Fase 7 -> Fase 8
