@@ -1,134 +1,194 @@
 # Placar Digital ESP32 (CYD)
 
-Projeto desenvolvido para a disciplina **UFSM00278 - Projeto Integrador II**. Trata-se de um placar esportivo digital baseado em **ESP32 (Cheap Yellow Display - CYD)** com suporte a **6 esportes** (incluindo futebol com acréscimos e faltas, tênis, padel e jiu-jitsu), configuração via página web, atualização de firmware sem fio (**ElegantOTA**), fila offline de eventos e painel de telemetria/estatísticas em tempo real (**Node-RED + InfluxDB + Grafana**).
+Placar esportivo feito com a placa **ESP32-2432S028R ("CYD" - Cheap Yellow Display)**, que já tem uma tela touch de 2,8" (320x240).
+Ele marca **futebol (com acréscimos e faltas), basquete, vôlei, tênis, padel e jiu-jitsu**, recebe a partida (esporte e nomes dos times)
+pelo celular e manda cada lance para a nuvem, onde aparece **ao vivo** numa página web e em **gráficos no Grafana**.
+O firmware pode ser atualizado sem fio (**ElegantOTA**) e os eventos ficam numa fila offline quando a internet cai.
+
+Projeto Integrador em Engenharia de Computação II (UFSM00278), UFSM, 2026.
 
 ---
 
-## Arquitetura do Sistema
+## Arquitetura
 
-```text
-[Celular / HTML] --config--> [Supabase] <--lê config / envia eventos-- [ESP32 (CYD)]
-                                 |                                          ^
-                                 | Node-RED busca eventos a cada 5 s        | OTA (ElegantOTA)
-                                 v                                          | pela rede local
-              [Servidor Docker: Node-RED -> InfluxDB -> Grafana]
-                                 ^
-                                 | ZeroTier: acesso remoto do grupo
-                                 | de qualquer rede
+```mermaid
+flowchart LR
+    cel["Celular<br>placar.html / ao_vivo.html"] -- "envia partida (PIN)" --> sb[("Supabase<br>partidas · eventos · telemetria")]
+    sb -- "lê o placar ao vivo" --> cel
+    esp["ESP32 CYD<br>placar_CYD.ino"] -- "lê partida a cada 3 s" --> sb
+    esp -- "eventos do jogo + telemetria (token)" --> sb
+    nr["Node-RED"] -- "busca eventos a cada 5 s" --> sb
+    nr --> influx[("InfluxDB")] --> graf["Grafana"]
+    pc["Notebooks do grupo"] -. "ZeroTier" .-> graf
+    navegador["Navegador na mesma rede"] -. "OTA: /update" .-> esp
 ```
 
-- **ESP32 ↔ Supabase:** O ESP32 se comunica exclusivamente com o Supabase via HTTPS (lê a partida configurada, envia eventos do jogo e envia telemetria a cada 60 s). Se a internet cair, uma fila interna guarda até **60 eventos** e sincroniza automaticamente quando a conexão voltar.
-- **Servidor Docker (Node-RED → InfluxDB → Grafana):** O Node-RED consulta o Supabase periodicamente (eventos a cada 5 s, telemetria a cada 30 s) e grava o histórico no InfluxDB (bucket `placar`), que alimenta o dashboard **Placar Digital** no Grafana.
-- **ZeroTier:** Cria uma rede privada virtual entre o servidor Docker e os notebooks/celulares do grupo, permitindo acessar o Grafana remotamente sem depender da mesma rede Wi-Fi.
+- O **ESP32 fala só com o Supabase** (HTTPS): lê a partida configurada, envia os eventos do jogo e manda telemetria a cada 60 s. Por isso funciona em qualquer rede Wi-Fi.
+- A rede roda numa tarefa separada (núcleo 0): o placar nunca trava esperando a internet.
+  Sem internet, uma fila guarda até **60 eventos** e envia tudo sozinha quando a rede volta.
+- O **jogo fica salvo na memória (NVS)** do ESP32: voltar ao menu, desligar ou atualizar pela OTA não perde o placar.
+- O **Node-RED** consulta o Supabase (eventos a cada 5 s, telemetria a cada 30 s) e grava o histórico no InfluxDB (bucket `placar`), que alimenta o dashboard **Placar Digital** no Grafana.
+- O servidor (Node-RED + InfluxDB + Grafana) roda em Docker; o grupo acessa de fora pelo **ZeroTier**.
 
 ---
 
-## Estrutura do Repositório
+## Ferramentas da disciplina
 
-```text
-Placar-Digital-esp32/
-├── placar.html                     # Interface web para configurar e iniciar partidas
-├── ao_vivo.html                    # Visualização do placar ao vivo via Supabase
-├── placar_CYD/
-│   ├── placar_CYD.ino              # Firmware principal do ESP32 (CYD)
-│   ├── segredos_exemplo.h          # Modelo de credenciais (copiar para segredos.h)
-│   └── referencia_bibliotecas.txt  # Bibliotecas necessárias para compilação
-├── supabase/
-│   ├── etapa1_criar_banco.sql      # Criação das tabelas iniciais
-│   ├── etapa1_testes.sql           # Queries de teste
-│   ├── etapa2_substituir.sql       # Atualização/substituição de partida
-│   ├── etapa3_eventos.sql          # Tabelas eventos/telemetria e RPCs com token
-│   └── etapa4_ao_vivo.sql          # Suporte à leitura ao vivo
-├── servidor/
-│   ├── docker-compose.yml          # Stack Node-RED + InfluxDB + Grafana
-│   ├── .env.exemplo                # Modelo de variáveis de ambiente
-│   ├── nodered/flows.json          # Fluxo exportado do Node-RED
-│   ├── grafana/                    # Provisioning de datasource e dashboard placar.json
-│   ├── roteiro_servidor_windows.txt
-│   └── roteiro_nodered.txt
-└── Modelos 3d/                     # Arquivos .stl da carcaça do placar
+| Ferramenta | Como foi usada |
+|---|---|
+| Git / GitHub | Versionamento, branches por integrante e registro da contribuição de cada um |
+| Ubuntu Server | Trocado por **Docker Desktop** num PC Windows (mesmo `docker-compose.yml` roda no Ubuntu) |
+| ElegantOTA | Atualização do firmware pelo navegador, sem abrir a carcaça: `http://IP_DO_PLACAR/update` |
+| Grafana | Dashboard "Placar Digital": online/offline, partida atual, evolução do placar, eventos, partidas encerradas |
+| InfluxDB | Séries temporais dos eventos do jogo e da telemetria (bucket `placar`) |
+| Node-RED | Copia eventos e telemetria do Supabase para o InfluxDB |
+| ZeroTier | Rede virtual para o grupo abrir o Grafana/Node-RED de qualquer lugar |
+| Tinkercad / Wokwi | Carcaça 3D (`Modelos 3d/`) e circuito (`circuito/diagram.json`, no Wokwi, que tem ESP32) |
+
+---
+
+## Pastas
+
+| Pasta / arquivo | O que é |
+|---|---|
+| `placar_CYD/placar_CYD.ino` | Firmware do placar |
+| `placar_CYD/segredos_exemplo.h` | Modelo do `segredos.h` (Wi-Fi, Supabase, OTA, token) |
+| `placar_CYD/referencia_bibliotecas.txt` | Bibliotecas necessárias para compilar |
+| `placar.html` | Página para **enviar** uma partida ao placar (pede o PIN) |
+| `ao_vivo.html` | Página que **só mostra** as partidas em andamento, atualizando sozinha |
+| `supabase/` | Scripts SQL do banco, em ordem (etapa 1 a 4) |
+| `servidor/` | `docker-compose.yml`, `.env.exemplo`, fluxo do Node-RED, dashboard do Grafana e roteiros |
+| `circuito/diagram.json` | Ligações do circuito para abrir no [Wokwi](https://wokwi.com) |
+| `Modelos 3d/` | Carcaça em STL |
+
+---
+
+## Hardware e ligações
+
+Placa: ESP32-2432S028R (tela ILI9341 + touch XPT2046 já ligados na própria placa).
+
+| Ligação | Pino do ESP32 | Observação |
+|---|---|---|
+| Botão A (+1 ponto time A) | IO22 | Botão entre o pino e o GND (pull-up interno) |
+| Botão B (+1 ponto time B) | IO27 | Botão entre o pino e o GND (pull-up interno) |
+| Botão C (encerrar período / desfazer) | IO35 | Botão para o GND **e resistor de 10k do IO35 para o 3,3 V** (o IO35 não tem pull-up interno). Depois de ligar o resistor, trocar `BOTAO_C_LIGADO` para `1` no firmware |
+| Botões D e E | toque na tela | IO21 é a luz da tela e IO16 é o LED RGB: não dá para usar como botão |
+| Tela (já na placa) | MISO 12, MOSI 13, SCK 14, CS 15, DC 2, luz 21 | Configurado no `User_Setup.h` da TFT_eSPI |
+| Touch (já na placa) | IRQ 36, MOSI 32, MISO 39, CLK 25, CS 33 | SPI separado (VSPI) |
+
+Próximo passo do hardware: um **PCF8574** (I2C, SDA = IO22, SCL = IO27) para ter todos os botões físicos.
+No firmware, basta mudar a função `apertou()`.
+
+O `circuito/diagram.json` abre no Wokwi (novo projeto ESP32 → aba `diagram.json` → colar). O Wokwi não tem a CYD,
+então lá a tela aparece como um ILI9341 separado e sem touch; os pinos são os mesmos.
+
+---
+
+## Como usar o placar
+
+- **Menu:** toque no esporte. O esporte do jogo em andamento fica **verde**; tocar nele continua o jogo.
+  **ENCERRAR** termina o jogo e libera o placar para outro.
+- **MENU** (canto da tela de jogo) volta ao menu sem apagar o jogo (o relógio pausa).
+- Toque no meio da tela: play/pausa do relógio (futebol, basquete, jiu-jitsu).
+
+| Esporte | A / B | C | Toque D / E |
+|---|---|---|---|
+| Futebol | gol | fim do tempo (1º = intervalo, 2º = fim de jogo); tocar no intervalo prepara o 2º tempo | falta |
+| Basquete | ponto | próximo quarto | falta (5 ou mais fica vermelho) |
+| Vôlei | ponto | próximo set | -1 ponto (correção) |
+| Tênis / Padel | ponto | desfazer | — |
+| Jiu-jitsu | +2 | desfazer | botões +3, +4, vantagem e punição na tela |
+
+---
+
+## Como montar tudo
+
+### 1. Supabase (banco)
+
+No SQL Editor do Supabase, rodar **em ordem**:
+
+1. `supabase/etapa1_criar_banco.sql`: tabelas `partidas` e `segredos` e a função `enviar_partida` (troque o PIN `1234`)
+2. `supabase/etapa2_substituir.sql`: opção "substituir o jogo em andamento"
+3. `supabase/etapa3_eventos.sql`: tabelas `eventos` e `telemetria` e o token do placar
+4. `supabase/etapa4_ao_vivo.sql`: placar completo em cada evento (para o `ao_vivo.html`)
+
+Depois da etapa 4, não rode a etapa 3 de novo (ela recria a função antiga).
+Pegar o token do placar: `select placar_id, token from public.segredos;`
+
+> **Atenção:** o Supabase grátis pausa depois de ~7 dias sem uso. Abra o painel antes de apresentar ou testar.
+
+### 2. Firmware (Arduino IDE)
+
+1. Placa: **ESP32 Dev Module** (pacote esp32 da Espressif).
+   - Partition Scheme: **Minimal SPIFFS (1.9MB APP with OTA)** (obrigatório para o ElegantOTA).
+   - Upload Speed: **115200**.
+2. Bibliotecas (Library Manager, lista em `placar_CYD/referencia_bibliotecas.txt`): **TFT_eSPI** (configurar o
+   `User_Setup.h` com os pinos da tabela acima e `ILI9341_2_DRIVER`), **XPT2046_Touchscreen**, **ArduinoJson** (7.x)
+   e **ElegantOTA** (ayushsharma82).
+3. Copiar `placar_CYD/segredos_exemplo.h` para `placar_CYD/segredos.h` e preencher:
+   - `WIFI_SSID` e `WIFI_SENHA` (rede 2,4 GHz)
+   - URL e chave **anon/publishable** do Supabase
+   - `PLACAR_TOKEN` (token da tabela `segredos` do Supabase)
+   - `OTA_USUARIO` e `OTA_SENHA` (login da atualização sem fio)
+
+   O `segredos.h` está no `.gitignore` para não expor senhas no GitHub.
+4. Gravar pelo USB. Dicas:
+   - "Wrong boot mode": segurar BOOT, apertar e soltar RST, soltar BOOT quando aparecer "Writing at...".
+   - "Invalid head of packet": Upload Speed 115200 e Serial Monitor fechado.
+   - Serial Monitor em 115200 baud.
+
+**Atualizar sem cabo (OTA):**
+1. Na Arduino IDE: **Sketch → Export Compiled Binary**.
+2. Abrir `http://IP_DO_PLACAR/update` (o IP aparece no canto do menu) ou `http://placar.local/update`.
+3. Entrar com `OTA_USUARIO` / `OTA_SENHA` e enviar o `.bin`.
+
+Só funciona na mesma rede do placar.
+
+### 3. Páginas web
+
+`placar.html` e `ao_vivo.html` são arquivos estáticos (sem servidor): abrir no navegador ou publicar
+os dois juntos em qualquer hospedagem estática (ex.: GitHub Pages). Elas usam só a chave pública do
+Supabase; quem protege o banco é o RLS + PIN (para enviar partida) e o token (para o ESP gravar eventos).
+
+### 4. Servidor (Node-RED + InfluxDB + Grafana)
+
+Roda em **Docker Desktop (Windows)**, também compatível com Ubuntu Server. Passo a passo em
+`servidor/roteiro_servidor_windows.txt` e `servidor/roteiro_nodered.txt`. Resumo:
+
+```powershell
+cd servidor
+copy .env.exemplo .env      # preencher as senhas, inclusive NODERED_SENHA
+docker compose up -d
 ```
 
----
+| Serviço | Endereço | Login |
+|---|---|---|
+| Grafana | `http://IP_DO_SERVIDOR:3000` | `GRAFANA_USUARIO` / `GRAFANA_SENHA` |
+| Node-RED | `http://IP_DO_SERVIDOR:1880` | `NODERED_USUARIO` / `NODERED_SENHA` |
+| InfluxDB | `http://IP_DO_SERVIDOR:8086` | `INFLUX_USUARIO` / `INFLUX_SENHA` |
 
-## Como Compilar e Gravar o Firmware (ESP32)
+No próprio PC do servidor, use `localhost` no lugar de `IP_DO_SERVIDOR`.
 
-### 1. Pré-requisitos
-- **Arduino IDE** com o pacote de placas **ESP32** instalado.
-- Bibliotecas listadas em `placar_CYD/referencia_bibliotecas.txt` (incluindo **ElegantOTA** de `ayushsharma82`).
+No Node-RED: Menu → Import → colar `servidor/nodered/flows.json` → Deploy.
+O dashboard do Grafana e a conexão com o InfluxDB sobem sozinhos.
 
-### 2. Configurar o `segredos.h`
-1. Na pasta `placar_CYD/`, duplique o arquivo `segredos_exemplo.h` e renomeie a cópia para **`segredos.h`** (esse arquivo está no `.gitignore` para não expor senhas no GitHub).
-2. Preencha suas credenciais no `segredos.h`:
-   - `WIFI_SSID` e `WIFI_SENHA`
-   - URL e chave do **Supabase**
-   - `PLACAR_TOKEN` (token cadastrado na tabela `segredos` do Supabase)
-   - `OTA_USUARIO` e `OTA_SENHA` (login para atualização sem fio)
-
-### 3. Configurações da Placa na Arduino IDE
-- **Partition Scheme:** `Minimal SPIFFS (1.9MB APP with OTA)` *(obrigatório para o ElegantOTA)*.
-- **Upload Speed:** `115200` (ajuda a evitar erro `Invalid head of packet`).
-- **Serial Monitor:** `115200 baud`.
-
-> **Dica de gravação na CYD:** Se aparecer `Wrong boot mode`, segure o botão **BOOT**, aperte e solte **RST**, e solte **BOOT** assim que aparecer `Writing at...`. Mantenha o Serial Monitor fechado durante o upload.
-
-### 4. Atualização Sem Fio (ElegantOTA)
-Com o placar fechado na carcaça 3D:
-1. Na Arduino IDE, gere o binário em **Sketch → Export Compiled Binary**.
-2. Confira o IP exibido no canto da tela inicial do placar e acesse `http://IP_DO_PLACAR/update` (ou `http://placar.local/update`).
-3. Faça login com `OTA_USUARIO` / `OTA_SENHA` e envie o arquivo `.bin`.
+**Acesso de fora (ZeroTier):** instalar o ZeroTier no servidor e nos notebooks/celulares do grupo, entrar na rede
+com o **Network ID** e autorizar os dispositivos no painel. Depois é só trocar `IP_DO_SERVIDOR` pelo **IP ZeroTier**
+do servidor. Detalhes no passo 11 do `servidor/roteiro_servidor_windows.txt`.
+O ESP32 não entra no ZeroTier; só o servidor e os notebooks do grupo.
 
 ---
 
-## Configuração do Banco de Dados (Supabase)
+## Roteiro de testes (apresentação)
 
-Execute os scripts SQL da pasta `supabase/` no **SQL Editor** do painel do Supabase, na ordem:
-1. `etapa1_criar_banco.sql`
-2. `etapa2_substituir.sql`
-3. `etapa3_eventos.sql`
-4. `etapa4_ao_vivo.sql`
-
-> **Atenção:** Projetos no plano gratuito do Supabase pausam após ~7 dias de inatividade. Abra o painel antes de apresentações ou testes.
-
----
-
-## Como Subir o Servidor (Docker + ZeroTier)
-
-O servidor foi configurado para rodar em **Docker Desktop (Windows)** (também compatível com Ubuntu Server). O passo a passo detalhado está em `servidor/roteiro_servidor_windows.txt`.
-
-1. Entre na pasta `servidor/`, copie `.env.exemplo` para **`.env`** e preencha as senhas/tokens (InfluxDB, Grafana e chaves do Supabase).
-2. Suba os containers:
-   ```bash
-   docker compose up -d
-   ```
-3. Importe o fluxo `servidor/nodered/flows.json` no editor do Node-RED (conforme `servidor/roteiro_nodered.txt`).
-4. **Acesso local:**
-   - **Grafana:** `http://localhost:3000` (o dashboard *Placar Digital* já sobe provisionado)
-   - **Node-RED:** `http://localhost:1880`
-   - **InfluxDB:** `http://localhost:8086`
-5. **Acesso remoto (ZeroTier):** Instale o ZeroTier no servidor e nos dispositivos do grupo, entre na rede usando o **Network ID** e autorize os dispositivos no painel. Acesse os serviços substituindo `localhost` pelo **ZT IP** do servidor.
-
----
-
-## Ferramentas da Disciplina Utilizadas
-
-| Ferramenta | Uso no Projeto |
-| :--- | :--- |
-| **Git / GitHub** | Versionamento do código, branches por integrante e controle de entregas. |
-| **Docker (Windows)** | Substituiu o Ubuntu Server mantendo o mesmo `docker-compose.yml` para subir toda a stack. |
-| **ElegantOTA** | Atualização do firmware do ESP32 pelo navegador sem precisar abrir a carcaça. |
-| **Node-RED** | Ponte automática entre Supabase (eventos/telemetria) e InfluxDB. |
-| **InfluxDB** | Banco de séries temporais (bucket `placar`) para histórico de eventos e saúde do ESP32. |
-| **Grafana** | Dashboard *Placar Digital* com status ONLINE/OFFLINE, placar atual e gráficos. |
-| **ZeroTier** | Rede virtual privada para acesso remoto ao Grafana e Node-RED. |
-| **Tinkercad / 3D** | Modelagem da carcaça em `.stl` (`Modelos 3d/`) e documentação do circuito. |
-
----
-
-## Roteiro de Testes (Apresentação)
-
-1. Configurar e enviar uma partida pelo celular (`placar.html`) e verificar a mudança na tela do ESP32.
-2. Marcar pontos pelos botões e acompanhar a atualização no dashboard do Grafana em poucos segundos.
+1. Configurar e enviar uma partida pelo celular (`placar.html`) e ver a mudança na tela do ESP32.
+2. Marcar pontos pelos botões e acompanhar a atualização no `ao_vivo.html` e no Grafana em poucos segundos.
 3. Desligar o roteador durante a partida, continuar pontuando e confirmar o envio automático da fila ao reconectar.
-4. Realizar uma atualização de firmware via navegador (**ElegantOTA**).
-5. Acessar o Grafana remotamente de outra rede utilizando o **ZeroTier**.
+4. Atualizar o firmware pelo navegador (**ElegantOTA**).
+5. Abrir o Grafana de outra rede usando o **ZeroTier**.
+
+---
+
+## Integrantes
+
+Conforme o histórico do Git: Eduardo Jacques Pereira, Gabriel Pivetta e João.

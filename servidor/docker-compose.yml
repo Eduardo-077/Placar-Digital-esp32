@@ -57,16 +57,19 @@ services:
       - "1880:1880"
     volumes:
       - nodered-dados:/data
+      # Login no editor (adminAuth). Usuário/senha: NODERED_USUARIO/NODERED_SENHA do .env
+      - ./nodered/settings.js:/data/settings.js:ro
     environment:
       TZ: America/Sao_Paulo
       # Lidos pelos nós "function" do fluxo (env.get), assim o flows.json
       # não leva nenhuma chave para o GitHub
       SUPABASE_URL: ${SUPABASE_URL}
       SUPABASE_KEY: ${SUPABASE_KEY}
+      # Lidos pelo nodered/settings.js (login do editor)
+      NODERED_USUARIO: ${NODERED_USUARIO:-admin}
+      NODERED_SENHA: ${NODERED_SENHA:-}
     depends_on:
       - influxdb
-    # ATENÇÃO: o editor do Node-RED vem SEM senha. Tudo bem na rede de casa,
-    # mas configure o adminAuth (settings.js) antes de abrir para fora.
     # Dentro do Node-RED, o InfluxDB é http://influxdb:8086 (nome do serviço).
 
 volumes:

@@ -181,8 +181,34 @@ lugar (mesma pasta), porque o link é relativo.
 
 
 ================================================================
-ETAPA 5 - O QUE FALTA DAS FERRAMENTAS DA DISCIPLINA
+ETAPA 5 - O QUE FALTA DAS FERRAMENTAS DA DISCIPLINA  [PARCIAL]
 ================================================================
+Feito em 30/11/2026:
+- Node-RED com senha: servidor/nodered/settings.js (adminAuth) montado
+  pelo docker-compose.yml; usuário/senha em NODERED_USUARIO/NODERED_SENHA
+  do .env (também no .env.exemplo). Sem a senha o Node-RED não sobe.
+  Testado num container separado: sem login 401, senha errada 403,
+  senha certa entra. O resto do settings.js é igual ao padrão da imagem.
+  PARA APLICAR NO SERVIDOR: pôr NODERED_SENHA no servidor/.env e rodar
+  "docker compose up -d" na pasta servidor (o fluxo e o InfluxDB não
+  mudam).
+- Circuito: circuito/diagram.json para o Wokwi (ESP32 + ILI9341 nos
+  pinos da CYD + botões A/B/C + resistor de 10k no IO35). Não testado
+  dentro do Wokwi ainda: abrir e conferir as ligações.
+- README.md: o que é, arquitetura (diagrama), ferramentas, pastas,
+  ligações, botões de cada esporte, como montar banco/firmware/
+  páginas/servidor. Conferir os nomes dos integrantes no final.
+- placar_CYD/.gitignore.save (vazio) removido.
+Falta (com vocês):
+- ZeroTier: passo 11 do roteiro_servidor_windows.txt. Já está instalado
+  neste PC; falta criar a rede em my.zerotier.com, entrar com o Network
+  ID e autorizar as máquinas.
+- Conferir os furos da carcaça 3D.
+- Relatório final e git tag v1.0 na entrega.
+- Opcionais: alerta do Grafana, gráfico de partidas por esporte,
+  aviso de offline pelo Node-RED.
+
+Plano original:
   Ferramenta              Falta
   ----------------------  ---------------------------------------------
   ZeroTier                Criar a rede, instalar no PC do Docker e nos
