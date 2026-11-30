@@ -98,41 +98,86 @@ Teste na placa:
 
 
 ================================================================
-ETAPA 3 - MANDAR OS DADOS QUE FALTAM PARA O SUPABASE
+ETAPA 3 - MANDAR OS DADOS QUE FALTAM PARA O SUPABASE  [FEITA, FALTA APLICAR E TESTAR]
 ================================================================
-1. Criar supabase/etapa4_ao_vivo.sql (pode rodar várias vezes):
-   - Novas colunas em eventos: games_a, games_b, faltas_a, faltas_b,
-     extra_a, extra_b (vantagens/punições no jiu-jitsu) e rodando
-     (relógio rodando ou não).
-   - Atualizar a função registrar_evento com os parâmetros novos
-     (com default, para não quebrar o firmware antigo).
-2. No ESP: incluir os campos novos no struct Evento, em
-   registrarEvento() e em enviarEventos(). Gerar evento na troca de
-   quarto do basquete.
-3. Node-RED: passar os campos novos para o InfluxDB. Assim o
-   Grafana também ganha games e faltas.
-4. Teste: marcar pontos em cada esporte e conferir as colunas novas
-   no Supabase (Table Editor -> eventos).
+Feito em 30/11/2026:
+- supabase/etapa4_ao_vivo.sql (pode rodar várias vezes):
+    - Colunas novas em eventos: games_a/b, faltas_a/b, vantagens_a/b,
+      punicoes_a/b, rodando, tiebreak, periodo_encerrado (intervalo
+      ou set acabou) e sets_jogados (tênis/padel, ex.: "6-4 3-6").
+      Linhas antigas ficam com 0 / false / ''.
+    - Tipo novo de evento: novo_periodo.
+    - registrar_evento trocada: os parâmetros novos têm default, então
+      o firmware antigo continua gravando.
+- placar_CYD.ino (compila sem erro):
+    - Todo evento leva a "foto" completa do placar (campos acima).
+    - Evento novo_periodo em: futebol (toque no intervalo prepara o
+      2º tempo), basquete (botão C, próximo quarto) e vôlei (botão C,
+      próximo set). Antes essas trocas não geravam evento.
+    - tipo do Evento passou de 12 para 16 letras ("novo_periodo").
+- servidor/nodered/flows.json: o nó "converte eventos" manda os campos
+  novos para o InfluxDB (testado com um evento novo e um antigo).
+  Os painéis do Grafana não mudam (eles escolhem os campos que usam).
+
+ORDEM PARA APLICAR (importante):
+  1) Supabase: rodar o supabase/etapa4_ao_vivo.sql no SQL Editor.
+     (Se gravar o firmware antes, o Supabase recusa os eventos com os
+     parâmetros novos e o ESP DESCARTA esses eventos.)
+  2) Node-RED: importar o servidor/nodered/flows.json de novo
+     (Menu -> Import -> "Replace" nos nós repetidos) e Deploy.
+  3) Gravar o firmware novo no ESP (USB ou OTA).
+
+Teste:
+  a) Futebol: gol, falta, play, pausa, fim do 1º tempo, toque para o
+     2º tempo. Table Editor -> eventos: faltas_a/b, rodando e o
+     novo_periodo aparecem.
+  b) Tênis: pontos até fechar um game e um set: games_a/b e
+     sets_jogados ("6-4") mudam.
+  c) Jiu-jitsu: vantagem e punição: vantagens_a/b e punicoes_a/b.
+  d) Basquete e vôlei: botão C gera novo_periodo.
+  e) Node-RED sem erro (nó "converte eventos" verde) e o Grafana
+     continua mostrando a partida.
 
 
 ================================================================
-ETAPA 4 - HTML QUE SÓ EXIBE AS PARTIDAS EM ANDAMENTO
+ETAPA 4 - HTML QUE SÓ EXIBE AS PARTIDAS EM ANDAMENTO  [FEITA, FALTA TESTAR COM A PLACA]
 ================================================================
-1. Criar uma página nova, ao_vivo.html, sem formulário e sem PIN.
-   O placar.html continua sendo a página de enviar partidas.
-2. A cada 3 s, ler o último evento de cada partida que ainda não
-   teve evento "fim". A página só lê o banco, nunca grava.
-3. Um cartão por partida, no formato de cada esporte:
-     Futebol        gols, tempo, acréscimo, faltas
-     Basquete       pontos, quarto, faltas
-     Vôlei          pontos do set atual e sets
-     Tênis / padel  0/15/30/40, games e sets
-     Jiu-jitsu      pontos, vantagens, punições
-4. O relógio anda sozinho na página quando rodando = true.
-   Mostrar "Sem sinal há X min" se não chegar evento.
-5. Colocar um link "Ver ao vivo" no placar.html.
-Obs.: dá para começar só com o que já existe (pontos, sets e
-período), mas tênis, faltas e o relógio dependem da Etapa 3.
+Feito em 30/11/2026: ao_vivo.html (página nova, sem formulário e sem
+PIN; só LÊ o banco) + link "Ver o placar ao vivo" no placar.html.
+- A cada 3 s lê os eventos das últimas 6 h e a telemetria. Para cada
+  placar pega o último evento: se não for "fim", a partida aparece.
+  (Por placar, e não por partida: um jogo começado pelo menu do ESP
+  usa o id da última partida enviada.)
+- Um cartão por partida, imitando a tela do ESP (mesmas regras):
+    Futebol        gols, relógio 00:00-90:00, acréscimo, intervalo, faltas
+    Basquete       pontos, quarto/prorrogação, relógio regressivo, faltas
+                   (5 ou mais em vermelho)
+    Vôlei          pontos do set, nº do set, sets
+    Tênis / padel  0/15/30/40/AD, iguais, tie-break, ponto de ouro,
+                   games, sets e sets jogados ("6-4")
+    Jiu-jitsu      pontos, relógio regressivo 5:00, vantagens, punições
+- O relógio anda sozinho na página (1 s) quando rodando = true;
+  parado fica apagado e o rodapé diz "relógio parado".
+- "AO VIVO" (verde) ou "SEM SINAL HÁ X MIN" (vermelho) pela telemetria
+  (mais de 3 min sem telemetria = sem sinal).
+- Rodapé: último lance ("Gol de GREMIO · há 30 s").
+- Sem partida: "Nenhuma partida acontecendo agora". Sem internet:
+  mantém o último dado e avisa "Sem conexão com o servidor".
+- Com a aba escondida não consulta o banco (economiza o plano grátis).
+- Nomes entram com textContent (um nome com HTML não vira código).
+Testado: no navegador com dados simulados (todos os esportes, celular,
+sem partida, sem conexão) e as consultas reais no Supabase (HTTP 200).
+Limite conhecido: o relógio usa o relógio do celular; se ele estiver
+alguns segundos errado, o tempo do site fica alguns segundos errado.
+Teste com a placa:
+  a) Abrir ao_vivo.html no celular e marcar gols/pontos: o cartão
+     muda em até ~3 s (o ESP envia a cada 3 s + a página lê a cada 3 s).
+  b) Play no futebol: o relógio anda na página; pausa: para.
+  c) Tênis até fechar um game e um set.
+  d) ENCERRAR no ESP: o cartão some.
+  e) Tirar o ESP da tomada: depois de ~3 min aparece "SEM SINAL".
+Para publicar junto do placar.html: subir o ao_vivo.html no mesmo
+lugar (mesma pasta), porque o link é relativo.
 
 
 ================================================================

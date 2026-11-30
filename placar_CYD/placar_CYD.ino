@@ -147,10 +147,14 @@ volatile bool atualizandoOTA = false; // durante a OTA a tarefa de rede fica qui
 struct Evento {
   long partidaId;                 // 0 = sem partida do banco
   char modo[12];
-  char tipo[12];                  // ver o check da tabela eventos (etapa3_eventos.sql)
+  char tipo[16];                  // ver o check da tabela eventos (etapa4_ao_vivo.sql)
   char time;                      // 'A', 'B' ou 0 (nenhum)
   int placarA, placarB, setsA, setsB, periodo;
   int tempoJogoS;
+  // "Foto" completa do placar, para o HTML ao vivo (etapa4_ao_vivo.sql)
+  int gamesA, gamesB, faltasA, faltasB, vantagensA, vantagensB, punicoesA, punicoesB;
+  bool rodando, tiebreak, periodoEncerrado;
+  char setsJogados[24];
 };
 const int TAMANHO_FILA_EVENTOS = 60;
 QueueHandle_t filaEventos;
@@ -265,6 +269,14 @@ void registrarEvento(const char* tipo, char time) {
   e.setsB = setsB;
   e.periodo = periodo;
   e.tempoJogoS = tempoDecorrido() / 1000;
+  e.gamesA = gamesA;         e.gamesB = gamesB;
+  e.faltasA = faltasA;       e.faltasB = faltasB;
+  e.vantagensA = vantagensA; e.vantagensB = vantagensB;
+  e.punicoesA = punicoesA;   e.punicoesB = punicoesB;
+  e.rodando = timerRodando;
+  e.tiebreak = tiebreak;
+  e.periodoEncerrado = periodoEncerrado || setEncerrado;
+  strlcpy(e.setsJogados, historicoSets, sizeof(e.setsJogados));
 
   if (xQueueSend(filaEventos, &e, 0) != pdTRUE) {
     Serial.printf("Fila de eventos cheia, perdeu: %s\n", tipo);
@@ -290,6 +302,18 @@ void enviarEventos() {
     corpo["p_sets_b"] = e.setsB;
     corpo["p_periodo"] = e.periodo;
     corpo["p_tempo_jogo_s"] = e.tempoJogoS;
+    corpo["p_games_a"] = e.gamesA;
+    corpo["p_games_b"] = e.gamesB;
+    corpo["p_faltas_a"] = e.faltasA;
+    corpo["p_faltas_b"] = e.faltasB;
+    corpo["p_vantagens_a"] = e.vantagensA;
+    corpo["p_vantagens_b"] = e.vantagensB;
+    corpo["p_punicoes_a"] = e.punicoesA;
+    corpo["p_punicoes_b"] = e.punicoesB;
+    corpo["p_rodando"] = e.rodando;
+    corpo["p_tiebreak"] = e.tiebreak;
+    corpo["p_periodo_encerrado"] = e.periodoEncerrado;
+    corpo["p_sets_jogados"] = e.setsJogados;
 
     int codigo = chamarFuncao("registrar_evento", corpo);
     if (codigo >= 200 && codigo < 300) {
@@ -1471,6 +1495,7 @@ void loop() {
           periodo = 2;
           periodoEncerrado = false;
           zerarTimer();
+          registrarEvento("novo_periodo", 0);
         }
       } else alternarTimer();
     } else if (telaAtual == 2) {                     // Basquete: botões FALTA ou play/pausa
@@ -1542,6 +1567,7 @@ void loop() {
       zerarTimer();
       atualizarFaltas(5);
       desenharTimerBasquete();
+      registrarEvento("novo_periodo", 0);
     }
     if (apertou(BOTAO_D)) {
       faltasA++;
@@ -1581,6 +1607,7 @@ void loop() {
       setEncerrado = false;
       atualizarPontosVolei();
       desenharTopoVolei();
+      registrarEvento("novo_periodo", 0);
     }
     // BOTAO_D (toque): -1 Ponto Time A (Correção)
     if (apertou(BOTAO_D) && placarA > 0) {
