@@ -1,0 +1,37 @@
+{
+  "version": 1,
+  "author": "Placar Digital ESP32",
+  "editor": "wokwi",
+  "parts": [
+    { "type": "board-esp32-devkit-c-v4", "id": "esp", "top": 0, "left": 0, "attrs": {} },
+    { "type": "wokwi-ili9341", "id": "tela", "top": -60, "left": 260, "attrs": {} },
+    { "type": "wokwi-pushbutton", "id": "botaoA", "top": 260, "left": -170, "attrs": { "color": "green", "key": "a" } },
+    { "type": "wokwi-pushbutton", "id": "botaoB", "top": 260, "left": -60, "attrs": { "color": "red", "key": "b" } },
+    { "type": "wokwi-pushbutton", "id": "botaoC", "top": 260, "left": 50, "attrs": { "color": "yellow", "key": "c" } },
+    { "type": "wokwi-resistor", "id": "r10k", "top": 200, "left": 120, "rotate": 90, "attrs": { "value": "10000" } }
+  ],
+  "connections": [
+    [ "esp:TX", "$serialMonitor:RX", "", [] ],
+    [ "esp:RX", "$serialMonitor:TX", "", [] ],
+
+    [ "tela:VCC", "esp:3V3", "red", [] ],
+    [ "tela:GND", "esp:GND.2", "black", [] ],
+    [ "tela:CS", "esp:15", "orange", [] ],
+    [ "tela:RST", "esp:EN", "gray", [] ],
+    [ "tela:D/C", "esp:2", "purple", [] ],
+    [ "tela:MOSI", "esp:13", "blue", [] ],
+    [ "tela:SCK", "esp:14", "cyan", [] ],
+    [ "tela:LED", "esp:21", "white", [] ],
+    [ "tela:MISO", "esp:12", "green", [] ],
+
+    [ "botaoA:1.l", "esp:22", "green", [] ],
+    [ "botaoA:2.l", "esp:GND.1", "black", [] ],
+    [ "botaoB:1.l", "esp:27", "red", [] ],
+    [ "botaoB:2.l", "esp:GND.1", "black", [] ],
+    [ "botaoC:1.l", "esp:35", "yellow", [] ],
+    [ "botaoC:2.l", "esp:GND.1", "black", [] ],
+    [ "r10k:1", "esp:3V3", "red", [] ],
+    [ "r10k:2", "esp:35", "yellow", [] ]
+  ],
+  "dependencies": {}
+}

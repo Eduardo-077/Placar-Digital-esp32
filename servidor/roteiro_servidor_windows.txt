@@ -122,7 +122,9 @@ No navegador do PC servidor:
                             Deve existir o bucket "placar"
                             (menu Load Data -> Buckets).
   http://localhost:3000  -> Grafana: entrar com GRAFANA_USUARIO/GRAFANA_SENHA.
-  http://localhost:1880  -> Node-RED: abre o editor direto (sem senha).
+  http://localhost:1880  -> Node-RED: entrar com NODERED_USUARIO/NODERED_SENHA.
+                            (Sem NODERED_SENHA no .env o Node-RED não sobe:
+                            "docker compose logs nodered" mostra o aviso.)
 
 
 ----------------------------------------------------------------

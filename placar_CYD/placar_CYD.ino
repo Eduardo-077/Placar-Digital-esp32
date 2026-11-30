@@ -31,21 +31,20 @@ TFT_eSPI tft = TFT_eSPI();
 #define XPT2046_CLK  25
 #define XPT2046_CS   33
 
-#define BOTAO_A 22  // +1 Ponto Time A (Todos os esportes)
-#define BOTAO_B 27  // +1 Ponto Time B (Todos os esportes)
-#define BOTAO_C 35  // Encerrar tempo / quarto / set, ou desfazer (depende do esporte)
+// Botões físicos no PCF8574 (expansor I2C): o número é o pino P0..P7 dele.
+// Cada botão vai do pino Px ao GND (o PCF8574 já tem pull-up fraco interno).
+#include <Wire.h>
+#define PCF_SDA 22
+#define PCF_SCL 27
+uint8_t pcfEndereco = 0;          // achado sozinho no setup (0x20-0x27 ou 0x38-0x3F)
+
+#define BOTAO_A 0   // P0: +1 Ponto Time A (Todos os esportes)
+#define BOTAO_B 1   // P1: +1 Ponto Time B (Todos os esportes)
+#define BOTAO_C 2   // P2: Encerrar tempo / quarto / set, ou desfazer (depende do esporte)
+#define BOTAO_D 3   // P3: Falta A (Basquete) / -1 Ponto A (Vôlei)  (também pelo toque)
+#define BOTAO_E 4   // P4: Falta B (Basquete) / -1 Ponto B (Vôlei)  (também pelo toque)
 #define SENSOR_LUZ 34 // LDR da própria CYD (telemetria)
 
-// O IO35 NÃO tem pull-up interno: sem o resistor de 10k (IO35 -> 3.3V) o pino
-// fica "flutuando", lê LOW sozinho e o apertou() trava esperando soltar.
-// Deixe 0 até o resistor estar ligado; aí troque para 1.
-#define BOTAO_C_LIGADO 0
-
-// D e E são botões de TOQUE na tela (não são pinos): o IO21 é a luz de fundo
-// da tela e o IO16 é o LED RGB, não dá para ligar botão neles.
-// Quando chegar o PCF8574, todos os botões passam para ele (ver apertou()).
-#define BOTAO_D 100 // Falta A (Basquete) / -1 Ponto A (Vôlei)
-#define BOTAO_E 101 // Falta B (Basquete) / -1 Ponto B (Vôlei)
 bool toqueD = false;              // marcado pelo toque, consumido por apertou()
 bool toqueE = false;
 
@@ -508,16 +507,28 @@ bool tocouEm(int x, int y, int bx, int by, int bw, int bh){
   return x >= bx && x <= bx + bw && y >= by && y <= by + bh;
 }
 
-// Retorna true uma vez por aperto (espera soltar o botão).
-// É o ÚNICO lugar que lê os botões: para trocar pelo PCF8574, basta mudar
-// esta função (ex.: digitalRead(botao) vira pcf.read(botao)).
-bool apertou(int botao) {
-  if (botao == BOTAO_D) { bool t = toqueD; toqueD = false; return t; }
-  if (botao == BOTAO_E) { bool t = toqueE; toqueE = false; return t; }
-  if (botao == BOTAO_C && !BOTAO_C_LIGADO) return false;
+// Lê os 8 pinos do PCF8574 (bit 0 = apertado, porque o botão liga ao GND).
+// Sem PCF achado, devolve 0xFF (nenhum botão apertado) em vez de travar.
+uint8_t lerPCF() {
+  if (!pcfEndereco) return 0xFF;
+  if (Wire.requestFrom(pcfEndereco, (uint8_t)1) != 1) return 0xFF;
+  return Wire.read();
+}
 
-  if (digitalRead(botao) != LOW) return false;
-  while (digitalRead(botao) == LOW) delay(10);   // espera soltar
+bool pcfApertado(int botao) {
+  return !(lerPCF() & (1 << botao));
+}
+
+// Retorna true uma vez por aperto (espera soltar o botão).
+// É o ÚNICO lugar que lê os botões. D e E funcionam pelo botão físico OU pelo toque.
+bool apertou(int botao) {
+  if (botao == BOTAO_D && toqueD) { toqueD = false; return true; }
+  if (botao == BOTAO_E && toqueE) { toqueE = false; return true; }
+
+  if (!pcfApertado(botao)) return false;
+  delay(20);                                   // debounce
+  if (!pcfApertado(botao)) return false;
+  while (pcfApertado(botao)) delay(10);        // espera soltar
   delay(50);
   return true;
 }
@@ -1423,9 +1434,21 @@ void setup() {
   ts.begin(touchSPI);
   ts.setRotation(1);  // use a mesma rotação da tela
 
-  pinMode(BOTAO_A, INPUT_PULLUP);
-  pinMode(BOTAO_B, INPUT_PULLUP);
-  pinMode(BOTAO_C, INPUT);        // pull-up é o resistor externo  // BOTAO_D e BOTAO_E são de toque: sem pinMode
+  // PCF8574: procura o endereço (PCF8574 = 0x20-0x27, PCF8574A = 0x38-0x3F)
+  Wire.begin(PCF_SDA, PCF_SCL);
+  for (uint8_t e = 0x20; e <= 0x3F && !pcfEndereco; e++) {
+    if (e > 0x27 && e < 0x38) continue;
+    Wire.beginTransmission(e);
+    if (Wire.endTransmission() == 0) pcfEndereco = e;
+  }
+  if (pcfEndereco) {
+    Wire.beginTransmission(pcfEndereco);
+    Wire.write(0xFF);             // todos os pinos em 1 = viram entradas
+    Wire.endTransmission();
+    Serial.printf("PCF8574 encontrado em 0x%02X\n", pcfEndereco);
+  } else {
+    Serial.println("PCF8574 NAO encontrado: confira SDA=IO22, SCL=IO27, VCC=3.3V, GND");
+  }
 
   // Rede no núcleo 0 (o loop() roda no núcleo 1). 12 KB de pilha: o HTTPS usa bastante.
   filaPartidas = xQueueCreate(1, sizeof(Partida));
